@@ -93,6 +93,8 @@ def test_spec_has_no_questions_or_prompts_of_its_own(spec):
     assert not re.search(r"\byou are (a|an|the)\b", spec, re.I)  # how reviewer prompts start
     assert "Never improvise an interview. When the interview ends" in spec
     assert "Never improvise a cold-read. - For a large" in spec
+    assert "offer it, and wait for the answer before step 5." in spec
+    assert "never write that they skipped it before they have." in spec
 
 
 @pytest.mark.parametrize("words", [
