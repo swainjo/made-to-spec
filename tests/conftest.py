@@ -62,6 +62,9 @@ class Harness:
         self.mts = load_mts()
         monkeypatch.chdir(root)
         monkeypatch.delenv("LINEAR_API_KEY", raising=False)
+        # As if init had already installed the rules.
+        (root / "AGENTS.md").write_text(self.mts.RULES_BLOCK, encoding="utf-8")
+        (root / "CLAUDE.md").write_text("@AGENTS.md\n")
         self.setup(monkeypatch)
 
     def setup(self, monkeypatch):
