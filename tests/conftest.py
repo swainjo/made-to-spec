@@ -5,12 +5,15 @@ test_commands.py. To run that suite against another backend, write a Harness
 for it and add it to HARNESSES.
 """
 
+import copy
 import importlib.util
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from fakes import FakeGitHub, FakeLinear
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "mts.py"
@@ -58,6 +61,7 @@ class Harness:
         self.root, self.capsys = root, capsys
         self.mts = load_mts()
         monkeypatch.chdir(root)
+        monkeypatch.delenv("LINEAR_API_KEY", raising=False)
         self.setup(monkeypatch)
 
     def setup(self, monkeypatch):
@@ -102,7 +106,35 @@ class FilesHarness(Harness):
         return snapshot(self.root)
 
 
-HARNESSES = {"files": FilesHarness}
+class GitHubHarness(Harness):
+    unknown_id = "#9999"
+
+    def setup(self, monkeypatch):
+        self.fake = FakeGitHub()
+        monkeypatch.setattr(self.mts.subprocess, "run", self.fake.run)
+        for name in ("bug", "mts:in-progress", "mts:in-review", "mts:blocked"):
+            self.fake.add_label(name)
+        (self.root / ".made-to-spec.yml").write_text("tracker: github\ngithub_repo: o/r\n")
+
+    def fingerprint(self):
+        return snapshot(self.root), copy.deepcopy(self.fake.issues), list(self.fake.writes)
+
+
+class LinearHarness(Harness):
+    unknown_id = "ABC-9999"
+
+    def setup(self, monkeypatch):
+        self.fake = FakeLinear()
+        monkeypatch.setenv("LINEAR_API_KEY", "lin_test_key")
+        monkeypatch.setattr(self.mts.urllib.request, "urlopen", self.fake.urlopen)
+        monkeypatch.setattr(self.mts.time, "sleep", lambda seconds: None)
+        (self.root / ".made-to-spec.yml").write_text("tracker: linear\nlinear_team: Widgets\n")
+
+    def fingerprint(self):
+        return snapshot(self.root), copy.deepcopy(self.fake.issues), list(self.fake.writes)
+
+
+HARNESSES = {"files": FilesHarness, "github": GitHubHarness, "linear": LinearHarness}
 
 
 @pytest.fixture
@@ -120,3 +152,13 @@ def tracker(request, project, monkeypatch, capsys):
 @pytest.fixture
 def files(project, monkeypatch, capsys):
     return FilesHarness(project, monkeypatch, capsys)
+
+
+@pytest.fixture
+def github(project, monkeypatch, capsys):
+    return GitHubHarness(project, monkeypatch, capsys)
+
+
+@pytest.fixture
+def linear(project, monkeypatch, capsys):
+    return LinearHarness(project, monkeypatch, capsys)
