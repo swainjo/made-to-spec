@@ -1,0 +1,9 @@
+{
+  "name": "made-to-spec",
+  "version": "0.1.0",
+  "description": "Turn a request into a clear spec in your tracker, then check the finished work against it.",
+  "author": { "name": "swainjo" },
+  "homepage": "https://github.com/swainjo/made-to-spec",
+  "repository": "https://github.com/swainjo/made-to-spec",
+  "license": "Apache-2.0"
+}
