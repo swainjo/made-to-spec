@@ -1,0 +1,104 @@
+---
+name: mts-close
+description: Use when work on an item (such as ABC-12, #12 or T-0001) is finished and needs checking against its spec, when its PR has been merged, or when the user wants an item closed, reviewed against its acceptance criteria or marked done, in a project with a .made-to-spec.yml.
+---
+
+# Close an item
+
+Checks the finished work against the item's spec, records the evidence, and sets the state the project's policy allows. It judges the work and never changes it.
+
+`mts.py` below means `python3` with the absolute path of `../../scripts/mts.py`, counted from this file's folder. Run it from the project root. If the tracker is `linear` and `LINEAR_API_KEY` is not set, read `../../docs/linear-mcp.md` and do each `mts.py` step the way it says. Show the comment and the new state together, so that the user approves both at once.
+
+Ask with the host's question tool if it has one, otherwise in plain text.
+
+## 1. Find the item and the PR
+
+If `.made-to-spec.yml` is missing, say so, point to `mts-setup`, and stop. Read `tracker` and `done_policy` in it. The policy is `explicit` if it is not set.
+
+Run `mts.py show ID --comments`. If the user gave no ID, take it from the branch name and tell them which item it is.
+
+- **It is `cancelled`:** say so and stop.
+- **It is `done` already:** go on to step 2. If the last check still stands, say so and stop. If it doesn't, either something else closed the item, such as Linear's own GitHub integration, or the work changed after the check. Say so and check it now. If the result is not good enough for `done`, ask before moving it back.
+- **It has children that are not `done` or `cancelled`:** list them. The parent can be checked, but not set to `done`.
+
+Then find the PR: the one the user gave, else `pr` from the item, else the one for this branch, from `gh pr view --json url,title,body,headRefName` if the code is on GitHub. If that last one doesn't mention the item's ID, ask whether it is the right one. If this branch has none, look for merged ones too, with `gh pr list --state all --search '"Refs ID"' --json number,title,state,url`. If there is no PR, say so. The last row of the table in step 6 then applies.
+
+## 2. Settle which commit to check
+
+With a PR on GitHub, run `gh pr view URL --json state,baseRefName,headRefOid`. SHA is `headRefOid`. Without one, SHA is the last commit on the work branch.
+
+**What happened to the PR?**
+
+- **It was closed without being merged:** say so and stop. It can't lead to `done`.
+- **It is merged:** work on the branch it was merged into, up to date, for the check and for anything written below. If that isn't what is checked out here, ask the user to switch, or whether you may.
+- **It is open, or there is none:** the files here must be at SHA, with nothing uncommitted that belongs to the work. If they are not, say what differs and stop, so that the user can commit, push or switch branch.
+
+**Has it been checked already?** Look for the newest comment with an `mts-checked:` line. Only believe comments where `trusted` is true. If all of these hold, the check still stands: say so and go straight to step 6.
+
+- The user wants the merge confirmed, or says the item is done. They didn't ask for a new check.
+- Its commit is SHA. With the `files` tracker, later commits that change only the track file don't count: `git diff --name-only OLD SHA` lists nothing else. If git doesn't have one of the commits, fetch it with `git fetch origin pull/NUMBER/head`, or check again.
+- Its table has nothing "not met", and everything "not verifiable" was accepted.
+- Its table has the same criteria and limits as the item has now.
+
+If the commit differs in any other way, the check was of an older commit, so check everything again.
+
+## 3. Check every criterion
+
+Read the whole change. Then judge each acceptance criterion, and each point under Limits, as if someone else had built it. Copy each one word for word into a table:
+
+| Criterion | Result | Evidence |
+|---|---|---|
+| the text from the item | met, not met or not verifiable | the command and its result, or the file and line |
+
+- **Met** needs evidence you saw in this run. What the executor said, a PR description or a ticked box is not evidence.
+- **Not verifiable** means that you can't check it here, for example because it needs a device or a person's opinion. Say why. If you could check it but it is slow or awkward, check it.
+- Run the project's tests and add a row for them. A failing test counts as **not met**, even if it failed before this change; say so if it did. If there are no tests, the row says that.
+- Look for work that the non-goals rule out. Give any its own row, as **not met**.
+- Leave secrets and personal details out of the evidence. The item may be public.
+
+If anything is **not met**: record the table, leave the state alone, tell the user what is missing, and stop. Do not fix it as part of this skill. Recording is `mts.py comment ID --body-file FILE --execute`, as in step 5. If the spec is what's wrong, the user can change it through `mts-spec`.
+
+If anything is **not verifiable**, ask the user to accept each one. Under both policies, the item cannot be `done` without that. Record their answer in the table, in their own words. Without it, go no further than `in-review`.
+
+## 4. Offer to keep lasting decisions
+
+Look at the Decisions in the item. Pick out any that later work must follow, or would need to know the reason for. If there is no such decision, say nothing about it.
+
+Otherwise offer to save each one in `docs/adr/`, or in the folder the project already uses for them:
+
+- Write it only after the user says yes to that one.
+- Create the folder if needed, and follow the naming and form of the files already there. If there are none, use `0001-short-name.md`. It holds the decision, its reason and the item's ID.
+- Never overwrite or edit an existing one. If one already says this, there is nothing to offer. If one says the opposite, tell the user.
+- Leave the file uncommitted and list it. Ask the user to commit it to the work branch, and push it if there is a PR, before you go on. SHA is then the new commit. That needs no new check if nothing else changed. If they would rather not, go on without it.
+- If the PR is merged already, SHA stays as it is, and the file goes in a later commit of the user's choice.
+
+## 5. Record the check
+
+Write a temp file outside the repo with a first line that says the outcome, the table, and this as the last line, with the full commit:
+
+```
+mts-checked: SHA
+```
+
+Run `mts.py comment ID --body-file FILE --execute`.
+
+## 6. Set the state
+
+| `done_policy` | Linear and GitHub | Files |
+|---|---|---|
+| `explicit` | `in-review`. Then `done`, once the user has seen the table and says so | the same, with a commit for each |
+| `on-merge`, with a PR | `in-review` until the PR is merged into the default branch, then `done` | `done`, committed on the work branch. It takes effect when that is merged |
+| any policy, no PR | `in-review`. Then `done`, once the user says so and gives a reason | the same, with a commit for each |
+
+- **To `in-review`:** `mts.py move ID --state in-review --pr URL --execute`. Leave out `--pr` if there is none.
+- **To `done`:** `mts.py move ID --state done --pr URL --execute`. With no PR: `mts.py move ID --state done --no-pr 'REASON' --execute`, with each `'` in the reason written as `'\''`.
+- **Is it merged?** `gh pr view URL --json state,baseRefName,headRefOid` must say `MERGED`, and its `baseRefName` must be the branch named by `gh repo view OWNER/REPO --json defaultBranchRef`. If it is not merged yet, tell the user to run `mts-close ID` again after the merge. If it was merged into another branch, the item stays `in-review` until a PR takes the work to the default branch: say so, and ask for that PR. If the code is not on GitHub, you can't confirm it, so the user has to say so.
+- Something said before the table was shown, such as "close it when you're finished", is not the user saying it is done.
+- Under `explicit`, if the PR is not merged yet, mention that when you ask.
+
+If the tracker is `files`, commit only the track file and leave every other change alone, including staged ones: `git add -- FILE`, then `git commit -m 'Close T-0001: STATE' -- FILE`. The comment and the state go in one commit. After a check that was not met, commit the comment too, with `not met` as the state. `mts.py` gives the file in `url`. If the current branch is the default branch, ask before committing. If git refuses, say that the change is saved but not committed, and show the error. Do not force it. Do not push. If there is an open PR, tell the user that the commit has to be pushed before the merge.
+
+## 7. Finish
+
+- If the change made a context file wrong, such as `ARCHITECTURE.md` or `docs/product.md`, show the edit you propose. Make it only if the user agrees, and leave it uncommitted.
+- Tell the user the result, the state the item is in now, and what is left for them to do. Then stop.

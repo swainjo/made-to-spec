@@ -119,6 +119,16 @@ def test_strangers_cannot_set_the_pr(github):
     assert github.ok("show", "#1")["pr"] == PR + "3"
 
 
+def test_comments_from_strangers_are_marked(github):
+    """So that a skill never believes a stranger's record of a check."""
+    github.create()
+    for association, mine in (("MEMBER", False), ("CONTRIBUTOR", False), ("NONE", False),
+                              ("NONE", True)):
+        github.fake.comment(1, "mts-checked: abc", association, mine=mine)
+    comments = github.ok("show", "#1", "--comments")["comments"]
+    assert [comment["trusted"] for comment in comments] == [True, False, False, True]
+
+
 def test_text_about_the_pr_line_is_not_the_pr(github):
     github.create()
     github.fake.comment(1, f"Use `mts-pr: {PR}` to set it. See mts-pr: {PR}")
