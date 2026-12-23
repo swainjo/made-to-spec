@@ -219,8 +219,10 @@ class FakeLinear(Fake):
     def get(self, identifier):
         return next(i for i in self.issues.values() if i["identifier"] == identifier)
 
-    def comment(self, identifier, body):
-        self.get(identifier)["comments"].append({"body": body, "createdAt": self.time()})
+    def comment(self, identifier, body, external=False):
+        self.get(identifier)["comments"].append({
+            "body": body, "createdAt": self.time(),
+            "externalUser": {"id": "E1"} if external else None})
 
     def add_label(self, name, team="T1"):
         self.labels.append({"id": f"L{next(self.ids)}", "name": name,
