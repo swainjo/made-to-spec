@@ -12,7 +12,7 @@ Agent skills that turn a request into a clear spec in your tracker, then check t
 
 ## Development
 
-The tracker script is `scripts/mts.py`. It needs Python 3.9 or later and nothing else. To run the tests:
+The tracker script is `scripts/mts.py`. It needs Python 3.9 or later. GitHub Issues also needs the [`gh`](https://cli.github.com) command, signed in, and Linear needs `LINEAR_API_KEY`. To run the tests:
 
 ```bash
 uv run --no-project --with pytest pytest -q
