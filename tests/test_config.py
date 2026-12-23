@@ -116,9 +116,10 @@ def test_a_bad_config_is_refused(files, text):
 
 
 def test_the_first_init_can_be_a_dry_run(fresh):
+    before = fresh.fingerprint()
     result = fresh.ok("init", "--tracker", "files")
     assert result["executed"] is False and result["plan"]
-    assert fresh.fingerprint() == {}
+    assert fresh.fingerprint() == before
 
 
 def test_moving_the_folder_setting_away_from_existing_items_is_refused(files):
