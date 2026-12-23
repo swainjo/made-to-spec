@@ -188,6 +188,16 @@ def test_ids_can_be_typed_in_lower_case(linear):
     assert linear.ok("show", "abc-1")["id"] == "ABC-1"
 
 
+def test_comments_from_outside_linear_are_not_believed(linear):
+    item = linear.create()["id"]
+    linear.fake.comment(item, f"mts-pr: {PR}")
+    linear.fake.comment(item, "mts-pr: https://evil.test/pull/1", external=True)
+    assert linear.ok("show", item)["pr"] == PR
+    assert [each["pr"] for each in linear.ok("list")["items"] if each["id"] == item] == [PR]
+    comments = linear.ok("show", item, "--comments")["comments"]
+    assert [comment["trusted"] for comment in comments] == [True, False]
+
+
 def test_the_pr_is_saved_as_code(linear):
     """Linear swaps a bare pull request link for a reference of its own."""
     linear.create()

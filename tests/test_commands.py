@@ -28,7 +28,8 @@ def test_show_comments(tracker):
     shown = tracker.ok("show", item["id"], "--comments")
     assert [c["body"] for c in shown["comments"]] == [
         "First.", "Second\n\nwith two paragraphs."]
-    assert all(set(c) == {"created", "body"} and c["created"] for c in shown["comments"])
+    assert all(set(c) == {"created", "trusted", "body"} and c["created"] and c["trusted"] is True
+               for c in shown["comments"])
     assert shown["body"] == "The spec."
 
 
