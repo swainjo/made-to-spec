@@ -1,0 +1,13 @@
+{
+  "name": "made-to-spec",
+  "owner": { "name": "swainjo" },
+  "description": "Spec-driven work in Linear, GitHub Issues or Markdown files.",
+  "plugins": [
+    {
+      "name": "made-to-spec",
+      "source": "./",
+      "version": "0.1.0",
+      "description": "Turn a request into a clear spec in your tracker, then check the finished work against it."
+    }
+  ]
+}
