@@ -33,9 +33,11 @@ def test_init_needs_a_tracker_the_first_time(fresh):
 
 
 def test_init_writes_every_key(fresh):
-    fresh.ok("init", "--tracker", "linear", "--linear-team", "My Team", "--done-policy",
-             "on-merge", "--interview", "grilling", "--cold-read", "egm",
-             "--state-in-review", "QA", "--state-blocked", "On hold", "--execute")
+    result = fresh.run("init", "--tracker", "linear", "--linear-team", "My Team",
+                       "--done-policy", "on-merge", "--interview", "grilling",
+                       "--cold-read", "egm", "--state-in-review", "QA",
+                       "--state-blocked", "On hold", "--execute")
+    assert result.code == 0
     assert config(fresh) == (
         "tracker: linear\ndone_policy: on-merge\nlinear_team: My Team\n"
         "interview: grilling\ncold_read: egm\nstate_in_review: QA\nstate_blocked: On hold\n")
@@ -57,7 +59,9 @@ def test_init_keeps_comments_and_other_keys(fresh):
         "# ours\ntracker: files  # local\n\ndone_policy: on-merge # why\ninterview: none\n")
 
 
-def test_changing_tracker_needs_the_flag(fresh):
+def test_changing_tracker_needs_the_flag(fresh, monkeypatch):
+    monkeypatch.setattr(fresh.mts.GitHubTracker, "plan_setup",
+                        lambda self, old: fresh.mts.Plan([], None))
     fresh.ok("init", "--tracker", "files", "--tracks-dir", "specs", "--execute")
     before = config(fresh)
     change = ("init", "--tracker", "github", "--github-repo", "o/r", "--execute")
@@ -99,6 +103,8 @@ def test_init_refuses_bad_values(fresh, args):
     "tracker: files\ntracker: files\n",
     "tracker: files\nnope: 1\n",
     "tracker: linear\n",
+    "tracker: linear\nlinear_team: X\nstate_in_review: blocked\n",
+    "tracker: linear\nlinear_team: X\nstate_in_review: QA\nstate_blocked: qa\n",
     "tracker: files\ntracks_dir: ../x\n",
     "tracker: files\n  nested: 1\n",
 ])
@@ -107,12 +113,6 @@ def test_a_bad_config_is_refused(files, text):
     result = files.run("list")
     assert result.code == 1
     assert NAME in result.err
-
-
-def test_trackers_without_a_backend_say_so(files):
-    (files.root / NAME).write_text("tracker: linear\nlinear_team: X\n")
-    result = files.run("list")
-    assert result.code == 1 and "linear" in result.err
 
 
 def test_the_first_init_can_be_a_dry_run(fresh):

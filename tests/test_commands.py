@@ -208,6 +208,9 @@ def test_bad_body_files_are_refused(tracker):
     ["move", "X", "--state", "done", "--no-pr", " "],
     ["move", "X", "--state", "done", "--pr", "not a url"],
     ["move", "X", "--state", "done", "--pr", "https://x.test/1\nstate: done"],
+    ["move", "X", "--state", "done", "--pr", "https://x.test/a[1]"],
+    ["move", "X", "--state", "done", "--pr", "https://x.test/a(1)"],
+    ["move", "X", "--state", "done", "--pr", "https://x.test/a`1"],
     ["move", "X", "--state", "done", "--pr", PR, "--no-pr", "both"],
     ["move", "X", "--state", "blocked", "--no-pr", "only for done"],
 ])

@@ -6,6 +6,7 @@ plan and change nothing unless --execute is given.
 
 Exit codes: 0 success, 1 refused or failed, 2 bad usage.
 
+GitHub needs the gh command, signed in. Linear needs LINEAR_API_KEY.
 Needs Python 3.9 or later and nothing outside the standard library.
 """
 
@@ -13,13 +14,17 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, NamedTuple, Optional
@@ -140,6 +145,9 @@ def check_config(values: dict) -> None:
         raise ValueError(f"'{needed}' is required when tracker is {values['tracker']}")
     if "github_repo" in values and not re.fullmatch(r"[\w.-]+/[\w.-]+", values["github_repo"]):
         raise ValueError("'github_repo' must be owner/name")
+    if values["tracker"] == "linear" and same_name(
+            values.get("state_in_review", "In Review"), values.get("state_blocked", "Blocked")):
+        raise ValueError("'state_in_review' and 'state_blocked' must be different states")
     if "tracks_dir" in values:
         parts = values["tracks_dir"].lower().replace("\\", "/").split("/")
         if (Path(values["tracks_dir"]).is_absolute() or ".." in parts or ".git" in parts
@@ -202,23 +210,20 @@ def plan_init(root: Path, args: argparse.Namespace) -> Plan:
         check_config(new)
     except ValueError as error:
         raise BadUsage(str(error))
-    if tracker == "files":
-        FilesTracker(root, new).load()
-        if old.get("tracker") == "files":
-            before = FilesTracker(root, old)
-            if before.name != FilesTracker(root, new).name and before.load():
-                raise Refused(f"{before.name} has items in it. Move the files to "
-                              f"{new['tracks_dir']} first, then change tracks_dir.")
+    setup = BACKENDS[tracker](root, new).plan_setup(old)
 
     lines = [f"{CONFIG}: set {key} to {new[key]}" for key in KEYS
              if key in new and new[key] != old.get(key)]
     lines += [f"{CONFIG}: remove {key}" for key in KEYS if key in old and key not in new]
 
     def run():
-        text = path.read_text(encoding="utf-8") if exists else ""
-        write_atomic(path.resolve(), edit_config(text, old, new))
+        if setup.lines:
+            setup.run()
+        if lines:
+            text = path.read_text(encoding="utf-8") if exists else ""
+            write_atomic(path.resolve(), edit_config(text, old, new))
 
-    return Plan(lines, run)
+    return Plan(setup.lines + lines, run)
 
 
 # --- files tracker ---------------------------------------------------------
@@ -307,6 +312,7 @@ class FilesTracker:
 
     def __init__(self, root: Path, config: dict):
         self.root = root
+        self.done = []  # each write is a single step, so never part done
         self.name = Path(config.get("tracks_dir", "docs/tracks")).as_posix()
         self.dir = root / self.name
         real_root = root.resolve()
@@ -378,6 +384,16 @@ class FilesTracker:
         return [self.item(track, tracks) for track in tracks.values()]
 
     # writing
+
+    def plan_setup(self, old: dict) -> Plan:
+        """Check that init can use this folder. Nothing needs creating."""
+        self.load()
+        if old.get("tracker") == "files":
+            before = FilesTracker(self.root, old)
+            if before.name != self.name and before.load():
+                raise Refused(f"{before.name} has items in it. Move the files to {self.name} "
+                              "first, then change tracks_dir.")
+        return Plan([], lambda: None)
 
     def next_number(self) -> int:
         """One more than any number in the working tree or on any known branch."""
@@ -472,17 +488,687 @@ class FilesTracker:
         return track._replace(log=f"{track.log}\n\n{entry}" if track.log else entry)
 
 
+# --- shared by GitHub and Linear -------------------------------------------
+
+# Labels that stand in for states the tracker doesn't have.
+LABELS = {
+    "in-progress": "mts:in-progress",
+    "in-review": "mts:in-review",
+    "blocked": "mts:blocked",
+}
+LABEL_COLOR = {"in-progress": "1d76db", "in-review": "8250df", "blocked": "d93f0b"}
+
+# What each write does, for saying how far a failed command got.
+WRITES = {
+    "CreateIssue": "created the issue",
+    "UpdateIssue": "updated the issue",
+    "AddComment": "added a comment",
+    "AddLabels": "added a label",
+    "RemoveLabels": "removed labels",
+    "CloseIssue": "closed the issue",
+    "ReopenIssue": "reopened the issue",
+    "CreateLabel": "created a label",
+}
+
+# The PR is kept in a comment line. Linear may rewrite a bare URL as a link.
+# Linear also swaps a bare GitHub PR link for a reference of its own, which only
+# keeps "owner/repo#12", so that form is read too.
+PR_LINE = re.compile(
+    r"^mts-pr:[ \t]*(?:"
+    r"(?:<pull-request [^>\n]*label=\"|\[)([\w.-]+/[\w.-]+)#([0-9]+)[\"\]]"
+    r"|(?:\[[^\]\n]*\]\()?[<`]?(https?://[^\s<>()\[\]`]+))", re.M)
+
+
+def label_state(names: list) -> Optional[str]:
+    """The state shown by a set of label names, if any."""
+    lowered = {name.lower() for name in names}
+    for state in ("blocked", "in-review", "in-progress"):
+        if LABELS[state] in lowered:
+            return state
+    return None
+
+
+def all_pages(fetch: Callable[[Optional[str]], dict]) -> list:
+    """Every node of a connection. fetch(cursor) returns one page of it."""
+    nodes, cursor = [], None
+    while True:
+        page = fetch(cursor)
+        nodes += [node for node in page["nodes"] if node]
+        if not page["pageInfo"]["hasNextPage"]:
+            return nodes
+        cursor = page["pageInfo"]["endCursor"]
+
+
+def latest_pr(comments: list) -> Optional[str]:
+    """The PR in the newest comment that names one. Takes oldest first."""
+    for comment in reversed(comments):
+        found = PR_LINE.findall(comment["body"].replace("\r\n", "\n"))
+        if found:
+            repo, number, address = found[-1]
+            return address or f"https://github.com/{repo}/pull/{number}"
+    return None
+
+
+def tidy(text: Optional[str]) -> str:
+    return (text or "").replace("\r\n", "\n").strip("\n")
+
+
+class RemoteTracker:
+    """Plans that are worded the same for GitHub and Linear.
+
+    Subclasses provide fetch, state_of, pr_of, add_comment, set_body, check_state
+    and set_state.
+    """
+
+    pr_format = "mts-pr: {}"
+
+    def plan_update(self, item_id: str, body: str) -> Plan:
+        issue = self.fetch(item_id)
+        name = self.id_of(issue)
+        same = body == tidy(self.body_of(issue))
+        return Plan([] if same else [f"{name}: replace the spec"],
+                    lambda: self.set_body(issue, body) or name)
+
+    def plan_comment(self, item_id: str, body: str) -> Plan:
+        issue = self.fetch(item_id)
+        name = self.id_of(issue)
+        return Plan([f"{name}: add a comment"], lambda: self.add_comment(issue, body) or name)
+
+    def plan_move(self, item_id: str, state: str, pr: Optional[str], note: Optional[str]) -> Plan:
+        issue = self.fetch(item_id)
+        name, before = self.id_of(issue), self.state_of(issue)
+        comments, lines = [], []
+        if state != before:
+            self.check_state(state)
+            lines.append(f"{name}: change state from {before} to {state}")
+        if pr and pr != self.pr_of(issue):
+            lines.append(f"{name}: set pr to {pr}")
+            comments.append(self.pr_format.format(pr))
+        if note:
+            lines.append(f"{name}: add a comment: {note}")
+            comments.append(note)
+
+        def run():
+            # The state goes last, so a failure part way never leaves an item
+            # marked done without its PR or reason.
+            for comment in comments:
+                self.add_comment(issue, comment)
+            if state != before:
+                self.set_state(issue, state)
+            return name
+
+        return Plan(lines, run)
+
+
+# --- GitHub tracker --------------------------------------------------------
+
+GITHUB_BRIEF = """
+  number state stateReason
+  repository { nameWithOwner }
+  labels(first: %d) { nodes { id name } }
+"""
+GITHUB_ISSUE = (
+    "id title body url" + GITHUB_BRIEF % 100
+    + "parent {" + GITHUB_BRIEF % 1 + "}"
+    + "subIssues(first: 100) { nodes {" + GITHUB_BRIEF % 20 + "} }"
+    + """
+  comments(last: 50) {
+    nodes { body createdAt authorAssociation viewerDidAuthor }
+    pageInfo { hasPreviousPage }
+  }
+""")
+GITHUB_QUERIES = {
+    "Repo": """query Repo($owner: String!, $name: String!, $after: String) {
+      repository(owner: $owner, name: $name, followRenames: false) {
+        id
+        labels(first: 100, after: $after) {
+          nodes { id name } pageInfo { hasNextPage endCursor }
+        }
+      }
+    }""",
+    "Issue": """query Issue($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name, followRenames: false) {
+        issue(number: $number) {""" + GITHUB_ISSUE + """}
+      }
+    }""",
+    "Issues": """query Issues($owner: String!, $name: String!, $after: String) {
+      repository(owner: $owner, name: $name, followRenames: false) {
+        issues(first: 40, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
+          nodes {""" + GITHUB_ISSUE + """} pageInfo { hasNextPage endCursor }
+        }
+      }
+    }""",
+    "Comments": """query Comments($id: ID!, $after: String) {
+      node(id: $id) { ... on Issue {
+        comments(first: 100, after: $after) {
+          nodes { body createdAt authorAssociation viewerDidAuthor }
+          pageInfo { hasNextPage endCursor }
+        }
+      } }
+    }""",
+    "CreateIssue": """mutation CreateIssue($input: CreateIssueInput!) {
+      createIssue(input: $input) { issue { number } }
+    }""",
+    "UpdateIssue": """mutation UpdateIssue($id: ID!, $body: String!) {
+      updateIssue(input: {id: $id, body: $body}) { clientMutationId }
+    }""",
+    "AddComment": """mutation AddComment($id: ID!, $body: String!) {
+      addComment(input: {subjectId: $id, body: $body}) { clientMutationId }
+    }""",
+    "AddLabels": """mutation AddLabels($id: ID!, $labels: [ID!]!) {
+      addLabelsToLabelable(input: {labelableId: $id, labelIds: $labels}) { clientMutationId }
+    }""",
+    "RemoveLabels": """mutation RemoveLabels($id: ID!, $labels: [ID!]!) {
+      removeLabelsFromLabelable(input: {labelableId: $id, labelIds: $labels}) { clientMutationId }
+    }""",
+    "CloseIssue": """mutation CloseIssue($id: ID!, $reason: IssueClosedStateReason!) {
+      closeIssue(input: {issueId: $id, stateReason: $reason}) { clientMutationId }
+    }""",
+    "ReopenIssue": """mutation ReopenIssue($id: ID!) {
+      reopenIssue(input: {issueId: $id}) { clientMutationId }
+    }""",
+    "CreateLabel": """mutation CreateLabel($input: CreateLabelInput!) {
+      createLabel(input: $input) { clientMutationId }
+    }""",
+}
+GITHUB_CLOSED = {"done": "COMPLETED", "cancelled": "NOT_PLANNED"}
+GITHUB_TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+
+
+class GitHubTracker(RemoteTracker):
+    """GitHub Issues, through the gh command."""
+
+    def __init__(self, root: Path, config: dict):
+        self.root = root
+        self.repo = config["github_repo"]
+        self.owner, self.name = self.repo.split("/")
+        self.done = []
+
+    def api(self, operation: str, **variables) -> dict:
+        request = json.dumps({"query": GITHUB_QUERIES[operation], "variables": variables})
+        try:
+            result = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=request,
+                                    cwd=self.root, capture_output=True, text=True,
+                                    encoding="utf-8")
+        except FileNotFoundError:
+            raise Refused("gh is not installed. See https://cli.github.com")
+        try:
+            answer = json.loads(result.stdout)
+        except ValueError:
+            answer = {}
+        errors = answer.get("errors")
+        if errors and errors[0].get("type") == "NOT_FOUND" and errors[0].get("path") == [
+                "repository"]:
+            raise Refused(f"can't find the GitHub repo {self.repo}. It may have been renamed, "
+                          "or gh may have no access to it")
+        if errors and errors[0].get("type") == "NOT_FOUND" and operation == "Issue":
+            return {"repository": {"issue": None}}
+        if errors or result.returncode or not answer.get("data"):
+            detail = errors[0].get("message") if errors else result.stderr.strip()
+            unsure = ("" if errors or operation not in WRITES else
+                      ". The change may have been made; check before trying again.")
+            raise Refused(f"GitHub request failed (gh): {detail or 'unexpected answer'}{unsure}")
+        if operation in WRITES:
+            self.done.append(WRITES[operation])
+        return answer["data"]
+
+    def in_repo(self, operation: str, **variables) -> dict:
+        return self.api(operation, owner=self.owner, name=self.name, **variables)["repository"]
+
+    # reading
+
+    def fetch(self, item_id: str) -> dict:
+        match = re.fullmatch(r"#?([1-9][0-9]{0,8})", item_id)
+        issue = self.in_repo("Issue", number=int(match[1]))["issue"] if match else None
+        if not issue:
+            raise Refused(f"no item {item_id} in {self.repo}")
+        return issue
+
+    def id_of(self, issue: dict) -> str:
+        repo = issue["repository"]["nameWithOwner"]
+        return f"{'' if repo.lower() == self.repo.lower() else repo}#{issue['number']}"
+
+    @staticmethod
+    def body_of(issue: dict) -> str:
+        return issue["body"]
+
+    @staticmethod
+    def state_of(issue: dict) -> str:
+        if issue["state"] == "CLOSED":
+            return "done" if issue["stateReason"] == "COMPLETED" else "cancelled"
+        return label_state([label["name"] for label in issue["labels"]["nodes"]]) or "backlog"
+
+    def all_comments(self, issue: dict) -> list:
+        return all_pages(lambda cursor: self.api(
+            "Comments", id=issue["id"], after=cursor)["node"]["comments"])
+
+    def pr_of(self, issue: dict) -> Optional[str]:
+        # Anyone can comment on a public repo, so only believe people with access.
+        def trusted(comments):
+            return [comment for comment in comments if comment["viewerDidAuthor"]
+                    or comment["authorAssociation"] in GITHUB_TRUSTED]
+        recent = issue["comments"]
+        pr = latest_pr(trusted(recent["nodes"]))
+        if not pr and recent["pageInfo"]["hasPreviousPage"]:
+            pr = latest_pr(trusted(self.all_comments(issue)))
+        return pr
+
+    def item(self, issue: dict) -> dict:
+        return {
+            "id": self.id_of(issue),
+            "title": issue["title"],
+            "state": self.state_of(issue),
+            "parent": self.id_of(issue["parent"]) if issue["parent"] else None,
+            "children": [{"id": self.id_of(child), "state": self.state_of(child)}
+                         for child in issue["subIssues"]["nodes"] if child],
+            "pr": self.pr_of(issue),
+            "url": issue["url"],
+            "body": tidy(issue["body"]),
+        }
+
+    def show(self, item_id: str) -> dict:
+        return self.item(self.fetch(item_id))
+
+    def comments(self, item_id: str) -> list:
+        return [{"created": comment["createdAt"], "body": tidy(comment["body"])}
+                for comment in self.all_comments(self.fetch(item_id))]
+
+    def list(self) -> list:
+        return [self.item(issue) for issue in all_pages(
+            lambda cursor: self.in_repo("Issues", after=cursor)["issues"])]
+
+    # writing
+
+    def labels(self) -> dict:
+        """The repo's labels: lower-case name to ID."""
+        nodes = all_pages(lambda cursor: self.in_repo("Repo", after=cursor)["labels"])
+        return {label["name"].lower(): label["id"] for label in nodes}
+
+    def repo_id(self) -> str:
+        return self.in_repo("Repo")["id"]
+
+    def plan_setup(self, old: dict) -> Plan:
+        existing = self.labels()
+        missing = [state for state, label in LABELS.items() if label not in existing]
+
+        def run():
+            repo_id = self.repo_id()
+            for state in missing:
+                self.api("CreateLabel", input={
+                    "repositoryId": repo_id, "name": LABELS[state], "color": LABEL_COLOR[state],
+                    "description": f"Made-to-spec state: {state}"})
+
+        return Plan([f"{self.repo}: create label {LABELS[state]}" for state in missing], run)
+
+    def plan_create(self, title: str, body: str, parent: Optional[str]) -> Plan:
+        above = self.fetch(parent) if parent else None
+        new = {"repositoryId": self.repo_id(), "title": title, "body": body}
+        if above:
+            new["parentIssueId"] = above["id"]
+
+        def run():
+            return f"#{self.api('CreateIssue', input=new)['createIssue']['issue']['number']}"
+
+        under = f" under {self.id_of(above)}" if above else ""
+        return Plan([f"{self.repo}: create an issue{under}, in backlog"], run)
+
+    def set_body(self, issue: dict, body: str) -> None:
+        self.api("UpdateIssue", id=issue["id"], body=body)
+
+    def add_comment(self, issue: dict, body: str) -> None:
+        self.api("AddComment", id=issue["id"], body=body)
+
+    def check_state(self, state: str) -> None:
+        """Refuse early if the state's label doesn't exist. Remembers its ID."""
+        if state in LABELS:
+            self.label_id = self.labels().get(LABELS[state])
+            if not self.label_id:
+                raise Refused(f"{self.repo} has no label {LABELS[state]}. "
+                              "Run mts.py init --execute to create it.")
+
+    def set_state(self, issue: dict, state: str) -> None:
+        wanted = LABELS.get(state)
+        present = {label["name"].lower(): label["id"] for label in issue["labels"]["nodes"]}
+        if wanted and wanted not in present:
+            self.api("AddLabels", id=issue["id"], labels=[self.label_id])
+        stale = [present[label] for label in LABELS.values()
+                 if label in present and label != wanted]
+        closed = issue["state"] == "CLOSED"
+        # Labels don't count on a closed issue, so change them while it is closed.
+        # Then a failure part way leaves the old state showing.
+        if state in GITHUB_CLOSED:
+            if closed:  # reopen first, so that its reason can change
+                self.api("ReopenIssue", id=issue["id"])
+            self.api("CloseIssue", id=issue["id"], reason=GITHUB_CLOSED[state])
+        if stale:
+            self.api("RemoveLabels", id=issue["id"], labels=stale)
+        if closed and state not in GITHUB_CLOSED:
+            self.api("ReopenIssue", id=issue["id"])
+
+
+# --- Linear tracker --------------------------------------------------------
+
+LINEAR_URL = "https://api.linear.app/graphql"
+LINEAR_KEY = "LINEAR_API_KEY"
+LINEAR_WAITS = (2, 4, 8)  # seconds between tries
+LINEAR_ISSUE = """
+  id identifier title url trashed
+  team { id } state { id name type } parent { identifier }
+  labels(first: 50) { nodes { id name } }
+"""
+LINEAR_QUERIES = {
+    "Team": """query Team($name: String!) {
+      teams(filter: {name: {eq: $name}}, first: 2) {
+        nodes { id states(first: 250) { nodes { id name type position } } }
+      }
+    }""",
+    "Issue": "query Issue($id: String!) { issue(id: $id) { description" + LINEAR_ISSUE + "} }",
+    "Issues": """query Issues($filter: IssueFilter!, $after: String) {
+      issues(filter: $filter, first: 50, after: $after, includeArchived: true) {
+        nodes {""" + LINEAR_ISSUE + """} pageInfo { hasNextPage endCursor }
+      }
+    }""",
+    "Comments": """query Comments($filter: CommentFilter!, $after: String) {
+      comments(filter: $filter, first: 100, after: $after, includeArchived: true) {
+        nodes { body createdAt issue { identifier } } pageInfo { hasNextPage endCursor }
+      }
+    }""",
+    "Labels": """query Labels($start: String!, $after: String) {
+      issueLabels(filter: {name: {startsWithIgnoreCase: $start}}, first: 100, after: $after) {
+        nodes { id name team { id } } pageInfo { hasNextPage endCursor }
+      }
+    }""",
+    "CreateIssue": """mutation CreateIssue($input: IssueCreateInput!) {
+      issueCreate(input: $input) { success issue { identifier } }
+    }""",
+    "UpdateIssue": """mutation UpdateIssue($id: String!, $input: IssueUpdateInput!) {
+      issueUpdate(id: $id, input: $input) { success }
+    }""",
+    "AddComment": """mutation AddComment($input: CommentCreateInput!) {
+      commentCreate(input: $input) { success }
+    }""",
+    "CreateLabel": """mutation CreateLabel($input: IssueLabelCreateInput!) {
+      issueLabelCreate(input: $input) { success }
+    }""",
+}
+LINEAR_TYPES = {
+    "triage": "backlog", "backlog": "backlog", "unstarted": "backlog",
+    "started": "in-progress", "completed": "done",
+    "canceled": "cancelled", "duplicate": "cancelled",
+}
+# For each state: the name to prefer, and the types that will do instead.
+LINEAR_TARGETS = {
+    "backlog": ("Backlog", ("backlog", "unstarted")),
+    "in-progress": ("In Progress", ("started",)),
+    "done": ("Done", ("completed",)),
+    "cancelled": ("Canceled", ("canceled",)),
+}
+
+
+def same_name(one: str, other: str) -> bool:
+    return one.strip().lower() == other.strip().lower()
+
+
+class LinearTracker(RemoteTracker):
+    """Linear, through its API and a personal API key."""
+
+    pr_format = "mts-pr: `{}`"  # as code, so that Linear leaves the address alone
+
+    def __init__(self, root: Path, config: dict):
+        self.team_name = config["linear_team"]
+        self.config = config
+        self.names = {"in-review": config.get("state_in_review", "In Review"),
+                      "blocked": config.get("state_blocked", "Blocked")}
+        self._team = None
+        self.done = []
+
+    def api(self, operation: str, **variables) -> dict:
+        key = os.environ.get(LINEAR_KEY, "").strip()
+        if not key:
+            raise Refused(f"{LINEAR_KEY} is not set. Set it, or use the Linear MCP instead.")
+        if not re.fullmatch(r"[!-~]+", key):
+            raise Refused(f"{LINEAR_KEY} has characters that can't be in a key")
+        query = LINEAR_QUERIES[operation]
+        writing = query.startswith("mutation")
+        request = urllib.request.Request(
+            LINEAR_URL, method="POST",
+            data=json.dumps({"query": query, "variables": variables}).encode(),
+            headers={"Authorization": key, "Content-Type": "application/json"})
+        for wait in (*LINEAR_WAITS, None):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    answer = json.loads(response.read())
+                break
+            except urllib.error.HTTPError as error:
+                problem, code = f"HTTP {error.code}", error.code
+                try:
+                    answer = json.loads(error.read())
+                except (ValueError, OSError, http.client.HTTPException):
+                    answer = {}
+                if code != 429 and code < 500:
+                    break
+            except (OSError, http.client.HTTPException, ValueError) as error:
+                problem, code = str(error) or type(error).__name__, 0
+            if writing and code != 429:
+                # Trying again could make a duplicate.
+                raise Refused(f"Linear request failed: {problem}. The change may have been made; "
+                              "check before trying again.")
+            if wait is None:
+                raise Refused(f"Linear request failed after several tries: {problem}")
+            time.sleep(wait)
+        errors = answer.get("errors")
+        if errors and operation == "Issue" and "not found" in errors[0].get("message", "").lower():
+            return {"issue": None}
+        if errors or not answer.get("data"):
+            detail = errors[0].get("message") if errors else "unexpected answer"
+            raise Refused(f"Linear request failed: {detail}")
+        if writing:
+            if not all(result["success"] for result in answer["data"].values()):
+                raise Refused("Linear did not accept the change")
+            self.done.append(WRITES[operation])
+        return answer["data"]
+
+    # reading
+
+    @property
+    def team(self) -> dict:
+        if not self._team:
+            teams = self.api("Team", name=self.team_name)["teams"]["nodes"]
+            if not teams:
+                raise Refused(f"no Linear team named {self.team_name}")
+            if len(teams) > 1:
+                raise Refused(f"more than one Linear team is named {self.team_name}")
+            self._team = teams[0]
+        return self._team
+
+    def fetch(self, item_id: str) -> dict:
+        issue = None
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-[0-9]+", item_id):
+            issue = self.api("Issue", id=item_id.upper())["issue"]
+        if not issue or issue["trashed"] or issue["team"]["id"] != self.team["id"]:
+            raise Refused(f"no item {item_id} in Linear team {self.team_name}")
+        return issue
+
+    @staticmethod
+    def id_of(issue: dict) -> str:
+        return issue["identifier"]
+
+    @staticmethod
+    def body_of(issue: dict) -> str:
+        return issue["description"]
+
+    def state_of(self, issue: dict) -> str:
+        for state, name in self.names.items():
+            if same_name(issue["state"]["name"], name):
+                return state
+        state = LINEAR_TYPES.get(issue["state"]["type"], "backlog")
+        if state == "in-progress":
+            # A label only counts for a state the team doesn't have.
+            shown = label_state([label["name"] for label in issue["labels"]["nodes"]
+                                 if any(same_name(label["name"], LABELS[each])
+                                        for each in self.names if not self.own_state(each))])
+            return shown or state
+        return state
+
+    def issues(self, where: dict) -> list:
+        found = all_pages(lambda cursor: self.api("Issues", filter=where, after=cursor)["issues"])
+        return sorted((issue for issue in found if not issue["trashed"]),
+                      key=lambda issue: (issue["identifier"].split("-")[0],
+                                         int(issue["identifier"].split("-")[1])))
+
+    def comment_nodes(self, where: dict) -> list:
+        """Comments that match, oldest first."""
+        found = all_pages(
+            lambda cursor: self.api("Comments", filter=where, after=cursor)["comments"])
+        return sorted(found, key=lambda comment: comment["createdAt"])
+
+    def pr_of(self, issue: dict) -> Optional[str]:
+        return latest_pr(self.comment_nodes(
+            {"issue": {"id": {"eq": issue["id"]}}, "body": {"contains": "mts-pr:"}}))
+
+    def item(self, issue: dict, children: list, pr: Optional[str]) -> dict:
+        return {
+            "id": issue["identifier"],
+            "title": issue["title"],
+            "state": self.state_of(issue),
+            "parent": issue["parent"]["identifier"] if issue["parent"] else None,
+            "children": [{"id": child["identifier"], "state": self.state_of(child)}
+                         for child in children],
+            "pr": pr,
+            "url": issue["url"],
+            "body": tidy(issue.get("description")),
+        }
+
+    def show(self, item_id: str) -> dict:
+        issue = self.fetch(item_id)
+        children = self.issues({"parent": {"id": {"eq": issue["id"]}}})
+        return self.item(issue, children, self.pr_of(issue))
+
+    def comments(self, item_id: str) -> list:
+        return [{"created": comment["createdAt"], "body": tidy(comment["body"])}
+                for comment in self.comment_nodes(
+                    {"issue": {"id": {"eq": self.fetch(item_id)["id"]}}})]
+
+    def list(self) -> list:
+        ours = {"team": {"id": {"eq": self.team["id"]}}}
+        children, comments = {}, {}
+        for child in self.issues({"parent": ours}):
+            children.setdefault(child["parent"]["identifier"], []).append(child)
+        for comment in self.comment_nodes({"issue": ours, "body": {"contains": "mts-pr:"}}):
+            comments.setdefault(comment["issue"]["identifier"], []).append(comment)
+        return [self.item(issue, children.get(issue["identifier"], []),
+                          latest_pr(comments.get(issue["identifier"], [])))
+                for issue in self.issues(ours)]
+
+    # writing
+
+    def own_state(self, state: str) -> Optional[dict]:
+        return next((each for each in self.team["states"]["nodes"]
+                     if same_name(each["name"], self.names[state])), None)
+
+    def named_state(self, state: str) -> Optional[dict]:
+        """The team's own In Review or Blocked state, or None to use a label."""
+        found = self.own_state(state)
+        if found:
+            return found
+        key = f"state_{state.replace('-', '_')}"
+        if key in self.config:
+            raise Refused(f"{CONFIG}: {key} is '{self.config[key]}', but team {self.team_name} "
+                          "has no state with that name")
+        return None
+
+    def target_state(self, state: str) -> dict:
+        """The Linear state to use for one of LINEAR_TARGETS."""
+        name, kinds = LINEAR_TARGETS[state]
+        ordered = sorted(self.team["states"]["nodes"], key=lambda each: each["position"])
+        usable = [each for kind in kinds for each in ordered if each["type"] == kind
+                  and not any(same_name(each["name"], taken) for taken in self.names.values())]
+        for each in usable:
+            if same_name(each["name"], name):
+                return each
+        if not usable:
+            raise Refused(f"Linear team {self.team_name} has no state to use for {state}")
+        return usable[0]
+
+    def team_labels(self) -> dict:
+        """The mts labels this team can use: state to label ID."""
+        names = {label: state for state, label in LABELS.items()}
+        found = {}
+        nodes = all_pages(lambda cursor: self.api(
+            "Labels", start="mts:", after=cursor)["issueLabels"])
+        for label in nodes:
+            state = names.get(label["name"].lower())
+            if state and (not label["team"] or label["team"]["id"] == self.team["id"]):
+                found[state] = label["id"]
+        return found
+
+    def plan_setup(self, old: dict) -> Plan:
+        if not os.environ.get(LINEAR_KEY, "").strip():
+            print(f"note: {LINEAR_KEY} is not set, so Linear was not checked and no labels "
+                  "were created", file=sys.stderr)
+            return Plan([], lambda: None)
+        needed = [state for state in self.names if not self.named_state(state)]
+        existing = self.team_labels() if needed else {}
+        missing = [state for state in needed if state not in existing]
+
+        def run():
+            for state in missing:
+                self.api("CreateLabel", input={
+                    "name": LABELS[state], "teamId": self.team["id"],
+                    "color": f"#{LABEL_COLOR[state]}",
+                    "description": f"Made-to-spec state: {state}"})
+
+        return Plan([f"{self.team_name}: create label {LABELS[state]}" for state in missing], run)
+
+    def plan_create(self, title: str, body: str, parent: Optional[str]) -> Plan:
+        above = self.fetch(parent) if parent else None
+        new = {"teamId": self.team["id"], "title": title, "description": body,
+               "stateId": self.target_state("backlog")["id"]}
+        if above:
+            new["parentId"] = above["id"]
+
+        def run():
+            return self.api("CreateIssue", input=new)["issueCreate"]["issue"]["identifier"]
+
+        under = f" under {above['identifier']}" if above else ""
+        return Plan([f"{self.team_name}: create an issue{under}, in backlog"], run)
+
+    def set_body(self, issue: dict, body: str) -> None:
+        self.api("UpdateIssue", id=issue["id"], input={"description": body})
+
+    def add_comment(self, issue: dict, body: str) -> None:
+        self.api("AddComment", input={"issueId": issue["id"], "body": body})
+
+    def check_state(self, state: str) -> None:
+        """Refuse early if the state can't be set. Remembers how to set it."""
+        self.label_id = None
+        self.target = self.named_state(state) if state in self.names else self.target_state(state)
+        if not self.target:
+            self.target = self.target_state("in-progress")
+            self.label_id = self.team_labels().get(state)
+            if not self.label_id:
+                raise Refused(f"team {self.team_name} has no {self.names[state]} state and no "
+                              f"label {LABELS[state]}. Run mts.py init --execute to create it.")
+
+    def set_state(self, issue: dict, state: str) -> None:
+        present = {label["id"] for label in issue["labels"]["nodes"]
+                   if label["name"].lower() in LABELS.values()}
+        change = {"stateId": self.target["id"]}
+        if self.label_id and self.label_id not in present:
+            change["addedLabelIds"] = [self.label_id]
+        if present - {self.label_id}:
+            change["removedLabelIds"] = sorted(present - {self.label_id})
+        self.api("UpdateIssue", id=issue["id"], input=change)
+
+
 # --- commands --------------------------------------------------------------
 
-BACKENDS = {"files": FilesTracker}
+BACKENDS = {"files": FilesTracker, "github": GitHubTracker, "linear": LinearTracker}
 
 
 def open_tracker(root: Path):
     config = read_config(root)
-    backend = BACKENDS.get(config["tracker"])
-    if not backend:
-        raise Refused(f"tracker {config['tracker']} is not supported yet")
-    return backend(root, config)
+    return BACKENDS[config["tracker"]](root, config)
 
 
 def read_body(name: str) -> str:
@@ -548,8 +1234,16 @@ def dispatch(args: argparse.Namespace, root: Path) -> dict:
     plan = plan_write(tracker, args)
     item = None
     if args.execute:
-        item_id = plan.run() if plan.lines else args.id
-        item = tracker.show(item_id)
+        try:
+            item_id = plan.run() if plan.lines else args.id
+        except Refused as error:
+            if tracker.done:
+                raise Refused(f"{error}. Already done: {', '.join(tracker.done)}")
+            raise
+        try:
+            item = tracker.show(item_id)
+        except Refused as error:
+            raise Refused(f"the change to {item_id} was made, but reading it back failed: {error}")
     return {"executed": args.execute, "plan": plan.lines, "item": item}
 
 
@@ -568,7 +1262,7 @@ def one_line(value: str) -> str:
 
 
 def web_address(value: str) -> str:
-    if not re.fullmatch(r"https?://[^\s/]+/\S+", value):
+    if not re.fullmatch(r"https?://[^\s/<>()\[\]`]+/[^\s<>()\[\]`]+", value):
         raise argparse.ArgumentTypeError("must be a full web address")
     return value
 
