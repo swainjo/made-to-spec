@@ -53,14 +53,21 @@ class Plan(NamedTuple):
     run: Callable[[], Optional[str]]
 
 
+def line_ending(data: bytes) -> str:
+    return "\r\n" if data.partition(b"\n")[0].endswith(b"\r") else "\n"
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Replace path in one step, keeping its permissions and line endings."""
-    newline = "\n"
-    if path.exists() and path.read_bytes().partition(b"\n")[0].endswith(b"\r"):
-        newline = "\r\n"
+    newline = line_ending(path.read_bytes()) if path.exists() else "\n"
+    write_exact(path, text.replace("\n", newline))
+
+
+def write_exact(path: Path, text: str) -> None:
+    """Replace path in one step, with text exactly as given."""
     handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".mts-")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8", newline=newline) as out:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as out:
             out.write(text)
         if path.exists():
             os.chmod(temp, path.stat().st_mode & 0o7777)
@@ -187,6 +194,99 @@ def edit_config(text: str, old: dict, new: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+# --- the rules in AGENTS.md ------------------------------------------------
+
+RULES_START = "<!-- made-to-spec:start -->"
+RULES_END = "<!-- made-to-spec:end -->"
+RULES_BLOCK = f"""{RULES_START}
+## Made-to-spec
+
+Work here is tracked as items. An item is a Linear issue, a GitHub issue or a track
+file, as set in `.made-to-spec.yml`.
+
+1. The item is the spec. Read it before you write any code.
+2. Do not write a second spec or plan file into the repo. If a skill normally does that (such as Superpowers brainstorming or writing-plans), put the result in the item instead.
+3. Create the branch and PR yourself, with the item's ID in the branch name, commits and PR. Write `Refs <ID>`, never `Fixes` or `Closes`, so that the tracker does not close the item by itself.
+4. If the spec turns out to be wrong or incomplete, stop and update the item with the user. Do not quietly build something else.
+5. When the work is finished, run the `mts-close` skill. Never set an item to `done` yourself.
+{RULES_END}
+"""
+IMPORT_LINE = "@AGENTS.md"
+# Code blocks, code spans and comments. Claude Code ignores imports inside them.
+# A block or comment that is never closed runs to the end, and sets "open".
+NOT_TEXT = re.compile(
+    r"^[ \t>]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+)*(?P<fence>`{3,}(?![^\n]*`)|~{3,})[^\n]*"
+    r"(?:\n(?:.*?\n)??[ \t>]*(?P=fence)[`~]*[ \t]*\r?$|(?P<open_code>.*\Z))"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t\r]*\n).)+?(?<!`)(?P=ticks)(?!`)"
+    r"|<!--(?:.*?-->|(?P<open_comment>.*\Z))", re.M | re.S)
+IMPORT = re.compile(r"(?<![^\s(])@(?:\./)?AGENTS\.md(?![\w/-]|\.\w)")
+
+
+def read_instructions(root: Path, name: str) -> str:
+    """The file's exact text, or "" if there is none."""
+    path = root / name
+    try:
+        target = path.resolve()
+    except RuntimeError:  # Python 3.12 and earlier
+        raise Refused(f"{name} is a link that leads back to itself")
+    if root.resolve() not in target.parents:
+        raise Refused(f"{name} is a link to a file outside the project, so it was left alone")
+    if not path.exists():
+        if path.is_symlink() and target != root.resolve() / "AGENTS.md":
+            raise Refused(f"{name} is a link to a file that does not exist")
+        return ""
+    if not path.is_file():
+        raise Refused(f"{name} is not a file")
+    try:
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused(f"{name} is not UTF-8 text")
+
+
+def add_at_end(name: str, text: str, addition: str) -> str:
+    for match in NOT_TEXT.finditer(text):
+        if match["open_code"] is not None or match["open_comment"] is not None:
+            raise Refused(f"{name} has a code block or comment that is never closed, so text "
+                          "added at the end would be part of it. Close it, then try again.")
+    newline = line_ending(text.encode("utf-8"))
+    if text and not text.endswith("\n"):
+        text += newline
+    return text + (newline if text else "") + addition.replace("\n", newline)
+
+
+def plan_rules(root: Path) -> Plan:
+    """Install the rules in AGENTS.md, and have CLAUDE.md read that file."""
+    agents, claude = root / "AGENTS.md", root / "CLAUDE.md"
+    lines, writes = [], []
+
+    text = read_instructions(root, "AGENTS.md")
+    start, end = text.find(RULES_START), text.find(RULES_END)
+    if start < 0 and end < 0:
+        lines.append("AGENTS.md: add the Made-to-spec rules")
+        writes.append((agents, add_at_end("AGENTS.md", text, RULES_BLOCK)))
+    elif text.count(RULES_START) != 1 or text.count(RULES_END) != 1 or end < start:
+        raise Refused(f"AGENTS.md has damaged markers. Leave one {RULES_START} and one "
+                      f"{RULES_END} after it, or remove both, then try again.")
+    else:
+        end += len(RULES_END)
+        block = RULES_BLOCK.rstrip("\n").replace("\n", line_ending(text.encode("utf-8")))
+        if text[start:end] != block:
+            lines.append("AGENTS.md: update the Made-to-spec rules")
+            writes.append((agents, text[:start] + block + text[end:]))
+
+    text = read_instructions(root, "CLAUDE.md")
+    if claude.resolve() != agents.resolve() and not IMPORT.search(
+            NOT_TEXT.sub("", text.lstrip("\ufeff"))):
+        lines.append(f"CLAUDE.md: add the line {IMPORT_LINE}")
+        writes.append((claude, add_at_end("CLAUDE.md", text, IMPORT_LINE + "\n")))
+
+    def run():
+        for path, new in writes:
+            write_exact(path.resolve(), new)
+
+    return Plan(lines, run)
+
+
 def plan_init(root: Path, args: argparse.Namespace) -> Plan:
     given = {key: getattr(args, key) for key in KEYS if getattr(args, key) is not None}
     path = root / CONFIG
@@ -210,6 +310,7 @@ def plan_init(root: Path, args: argparse.Namespace) -> Plan:
         check_config(new)
     except ValueError as error:
         raise BadUsage(str(error))
+    rules = plan_rules(root)
     setup = BACKENDS[tracker](root, new).plan_setup(old)
 
     lines = [f"{CONFIG}: set {key} to {new[key]}" for key in KEYS
@@ -222,8 +323,9 @@ def plan_init(root: Path, args: argparse.Namespace) -> Plan:
         if lines:
             text = path.read_text(encoding="utf-8") if exists else ""
             write_atomic(path.resolve(), edit_config(text, old, new))
+        rules.run()
 
-    return Plan(setup.lines + lines, run)
+    return Plan(setup.lines + lines + rules.lines, run)
 
 
 # --- files tracker ---------------------------------------------------------
@@ -1281,7 +1383,7 @@ def build_parser() -> Parser:
                                  help="make the change; without this, only show the plan")
         return command
 
-    init = add("init", f"write {CONFIG}", item=False)
+    init = add("init", "set up the project: config, labels and rules", item=False)
     for key in KEYS:
         init.add_argument("--" + key.replace("_", "-"), choices=CHOICES.get(key))
     init.add_argument("--change-tracker", action="store_true",
