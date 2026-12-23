@@ -41,7 +41,7 @@ Then the tools. Look at the skills this host lists, and show the user which of t
 | | `superpowers` | the Superpowers skill `brainstorming` |
 | | `agy-grill-me` | the host is Antigravity, where `/grill-me` is built in |
 | `--cold-read` | `superpowers` | the Superpowers skill `brainstorming`, with a file `builder-check-prompt.md` in its folder on disk |
-| | `egm` | the skill `egm-review` |
+| | `egm` | the file `agents/comprehension.md` in an installed `egm` plugin. EGM hides its skills from the agent, so look on disk, where this host keeps its plugins (Claude Code: `~/.claude/plugins/cache`) |
 | | `manual` | always available: the user runs a reviewer of their choice |
 
 Suggest the first one that is installed. For the interview, suggest `none` if none is. Both settings also accept `none`. They are shared by everyone who works on the project, on every host, so mention it if the choice only works on this one, as `agy-grill-me` does.
