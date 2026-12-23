@@ -511,7 +511,12 @@ WRITES = {
 }
 
 # The PR is kept in a comment line. Linear may rewrite a bare URL as a link.
-PR_LINE = re.compile(r"^mts-pr:[ \t]*(?:\[[^\]\n]*\]\()?<?(https?://[^\s<>()\[\]]+)", re.M)
+# Linear also swaps a bare GitHub PR link for a reference of its own, which only
+# keeps "owner/repo#12", so that form is read too.
+PR_LINE = re.compile(
+    r"^mts-pr:[ \t]*(?:"
+    r"(?:<pull-request [^>\n]*label=\"|\[)([\w.-]+/[\w.-]+)#([0-9]+)[\"\]]"
+    r"|(?:\[[^\]\n]*\]\()?[<`]?(https?://[^\s<>()\[\]`]+))", re.M)
 
 
 def label_state(names: list) -> Optional[str]:
@@ -539,7 +544,8 @@ def latest_pr(comments: list) -> Optional[str]:
     for comment in reversed(comments):
         found = PR_LINE.findall(comment["body"].replace("\r\n", "\n"))
         if found:
-            return found[-1]
+            repo, number, address = found[-1]
+            return address or f"https://github.com/{repo}/pull/{number}"
     return None
 
 
@@ -553,6 +559,8 @@ class RemoteTracker:
     Subclasses provide fetch, state_of, pr_of, add_comment, set_body, check_state
     and set_state.
     """
+
+    pr_format = "mts-pr: {}"
 
     def plan_update(self, item_id: str, body: str) -> Plan:
         issue = self.fetch(item_id)
@@ -575,7 +583,7 @@ class RemoteTracker:
             lines.append(f"{name}: change state from {before} to {state}")
         if pr and pr != self.pr_of(issue):
             lines.append(f"{name}: set pr to {pr}")
-            comments.append(f"mts-pr: {pr}")
+            comments.append(self.pr_format.format(pr))
         if note:
             lines.append(f"{name}: add a comment: {note}")
             comments.append(note)
@@ -903,6 +911,8 @@ def same_name(one: str, other: str) -> bool:
 
 class LinearTracker(RemoteTracker):
     """Linear, through its API and a personal API key."""
+
+    pr_format = "mts-pr: `{}`"  # as code, so that Linear leaves the address alone
 
     def __init__(self, root: Path, config: dict):
         self.team_name = config["linear_team"]
@@ -1252,7 +1262,7 @@ def one_line(value: str) -> str:
 
 
 def web_address(value: str) -> str:
-    if not re.fullmatch(r"https?://[^\s/<>()\[\]]+/[^\s<>()\[\]]+", value):
+    if not re.fullmatch(r"https?://[^\s/<>()\[\]`]+/[^\s<>()\[\]`]+", value):
         raise argparse.ArgumentTypeError("must be a full web address")
     return value
 

@@ -188,7 +188,20 @@ def test_ids_can_be_typed_in_lower_case(linear):
     assert linear.ok("show", "abc-1")["id"] == "ABC-1"
 
 
-@pytest.mark.parametrize("link", [PR, f"<{PR}>", f"[{PR}]({PR})", f"[{PR}](<{PR}>)"])
+def test_the_pr_is_saved_as_code(linear):
+    """Linear swaps a bare pull request link for a reference of its own."""
+    linear.create()
+    linear.ok("move", "ABC-1", "--state", "in-review", "--pr", PR, "--execute")
+    assert linear.fake.get("ABC-1")["comments"][0]["body"] == f"mts-pr: `{PR}`"
+    assert linear.ok("show", "ABC-1")["pr"] == PR
+    again = linear.ok("move", "ABC-1", "--state", "in-review", "--pr", PR, "--execute")
+    assert again["plan"] == []
+
+
+@pytest.mark.parametrize("link", [
+    PR, f"`{PR}`", f"<{PR}>", f"[{PR}]({PR})", f"[{PR}](<{PR}>)",
+    '<pull-request id="1-2" label="o/r#1" href="https://linear.app/x/review/y-1" />',
+    "[o/r#1](https://linear.app/x/review/y-1)"])
 def test_the_pr_is_read_however_linear_writes_links(linear, link):
     linear.create()
     linear.fake.comment("ABC-1", "mts-pr: https://github.com/o/r/pull/0")
