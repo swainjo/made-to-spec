@@ -478,7 +478,7 @@ class FilesTracker:
 
     def comments(self, item_id: str) -> list:
         parts = LOG_ENTRY.split(self.track(item_id).log)[1:]
-        return [{"created": created, "body": body.strip("\n")}
+        return [{"created": created, "trusted": True, "body": body.strip("\n")}
                 for created, body in zip(parts[::2], parts[1::2])]
 
     def list(self) -> list:
@@ -844,15 +844,16 @@ class GitHubTracker(RemoteTracker):
         return all_pages(lambda cursor: self.api(
             "Comments", id=issue["id"], after=cursor)["node"]["comments"])
 
+    @staticmethod
+    def trusted(comment: dict) -> bool:
+        """Anyone can comment on a public repo, so only believe people with access."""
+        return comment["viewerDidAuthor"] or comment["authorAssociation"] in GITHUB_TRUSTED
+
     def pr_of(self, issue: dict) -> Optional[str]:
-        # Anyone can comment on a public repo, so only believe people with access.
-        def trusted(comments):
-            return [comment for comment in comments if comment["viewerDidAuthor"]
-                    or comment["authorAssociation"] in GITHUB_TRUSTED]
         recent = issue["comments"]
-        pr = latest_pr(trusted(recent["nodes"]))
+        pr = latest_pr([each for each in recent["nodes"] if self.trusted(each)])
         if not pr and recent["pageInfo"]["hasPreviousPage"]:
-            pr = latest_pr(trusted(self.all_comments(issue)))
+            pr = latest_pr([each for each in self.all_comments(issue) if self.trusted(each)])
         return pr
 
     def item(self, issue: dict) -> dict:
@@ -872,7 +873,8 @@ class GitHubTracker(RemoteTracker):
         return self.item(self.fetch(item_id))
 
     def comments(self, item_id: str) -> list:
-        return [{"created": comment["createdAt"], "body": tidy(comment["body"])}
+        return [{"created": comment["createdAt"], "trusted": self.trusted(comment),
+                 "body": tidy(comment["body"])}
                 for comment in self.all_comments(self.fetch(item_id))]
 
     def list(self) -> list:
@@ -972,7 +974,8 @@ LINEAR_QUERIES = {
     }""",
     "Comments": """query Comments($filter: CommentFilter!, $after: String) {
       comments(filter: $filter, first: 100, after: $after, includeArchived: true) {
-        nodes { body createdAt issue { identifier } } pageInfo { hasNextPage endCursor }
+        nodes { body createdAt externalUser { id } issue { identifier } }
+        pageInfo { hasNextPage endCursor }
       }
     }""",
     "Labels": """query Labels($start: String!, $after: String) {
@@ -1124,9 +1127,15 @@ class LinearTracker(RemoteTracker):
             lambda cursor: self.api("Comments", filter=where, after=cursor)["comments"])
         return sorted(found, key=lambda comment: comment["createdAt"])
 
+    @staticmethod
+    def trusted(comment: dict) -> bool:
+        """Comments can be synced in from outside, such as from a public GitHub issue."""
+        return not comment["externalUser"]
+
     def pr_of(self, issue: dict) -> Optional[str]:
-        return latest_pr(self.comment_nodes(
-            {"issue": {"id": {"eq": issue["id"]}}, "body": {"contains": "mts-pr:"}}))
+        return latest_pr([comment for comment in self.comment_nodes(
+            {"issue": {"id": {"eq": issue["id"]}}, "body": {"contains": "mts-pr:"}})
+            if self.trusted(comment)])
 
     def item(self, issue: dict, children: list, pr: Optional[str]) -> dict:
         return {
@@ -1147,7 +1156,8 @@ class LinearTracker(RemoteTracker):
         return self.item(issue, children, self.pr_of(issue))
 
     def comments(self, item_id: str) -> list:
-        return [{"created": comment["createdAt"], "body": tidy(comment["body"])}
+        return [{"created": comment["createdAt"], "trusted": self.trusted(comment),
+                 "body": tidy(comment["body"])}
                 for comment in self.comment_nodes(
                     {"issue": {"id": {"eq": self.fetch(item_id)["id"]}}})]
 
@@ -1157,7 +1167,8 @@ class LinearTracker(RemoteTracker):
         for child in self.issues({"parent": ours}):
             children.setdefault(child["parent"]["identifier"], []).append(child)
         for comment in self.comment_nodes({"issue": ours, "body": {"contains": "mts-pr:"}}):
-            comments.setdefault(comment["issue"]["identifier"], []).append(comment)
+            if self.trusted(comment):
+                comments.setdefault(comment["issue"]["identifier"], []).append(comment)
         return [self.item(issue, children.get(issue["identifier"], []),
                           latest_pr(comments.get(issue["identifier"], [])))
                 for issue in self.issues(ours)]
