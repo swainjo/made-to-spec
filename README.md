@@ -13,7 +13,7 @@ Agent skills that turn a request into a clear spec in your tracker, then check t
 | `mts-start` | Marks the item in progress and hands it to whatever builds it: this session, another tool or a person. |
 | `mts-close` | Checks the finished work against each acceptance criterion, records the evidence, and sets the state. |
 
-It works in Antigravity, Claude Code and T3 Code. Each project uses one tracker: Linear, GitHub Issues, or Markdown files in the repo.
+It works in Antigravity, Claude Code, and T3 Code with Claude. Each project uses one tracker: Linear, GitHub Issues, or Markdown files in the repo.
 
 ## Install
 
@@ -35,7 +35,7 @@ claude plugin install made-to-spec@made-to-spec
 agy plugin install https://github.com/swainjo/made-to-spec
 ```
 
-**T3 Code** uses the plugins of the agent it runs. Install it for Claude Code or Antigravity as above, and it will be there in T3 Code too.
+**T3 Code** with Claude uses the plugins you installed for Claude Code. With Antigravity, T3 Code 0.1.13 does not load installed plugins, because of a [known bug](https://github.com/pingdotgg/t3code/issues/28116), so Made-to-spec is not supported there yet.
 
 Start a new session afterwards, so that the skills load.
 
