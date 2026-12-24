@@ -41,7 +41,7 @@ agy plugin install https://github.com/swainjo/made-to-spec
 for d in ~/.t3/userdata/providers/antigravity/*/config; do mkdir -p "$d/plugins" && ln -s ~/.gemini/config/plugins/made-to-spec "$d/plugins/"; done
 ```
 
-Link `superpowers` or `mattpocock-skills` the same way if you use them. This has been tested on macOS only.
+Link `superpowers`, `mattpocock-skills` or `egm` (elephant-goldfish-model) the same way if you use them. This has been tested on macOS only.
 
 Start a new session afterwards, so that the skills load.
 
