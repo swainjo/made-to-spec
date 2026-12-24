@@ -2,7 +2,7 @@
 
 Agent skills that turn a request into a clear spec in your tracker, then check the finished work against it. How the work gets built is up to you and your tools.
 
-**Status:** v0.1 is being tested and is not released yet. See [what has been tested](docs/host-trials.md).
+**Status:** v0.1 is released. See [what has been tested](docs/host-trials.md).
 
 ## What it does
 

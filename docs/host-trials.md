@@ -1,6 +1,6 @@
 # Host trials
 
-Before v0.1 is released, one full run of `mts-spec`, `mts-start` and `mts-close` has to pass on each host.
+Before v0.1 was released, one full run of `mts-spec`, `mts-start` and `mts-close` had to pass on each host.
 
 A run passes if:
 
