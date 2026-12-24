@@ -35,7 +35,13 @@ claude plugin install made-to-spec@made-to-spec
 agy plugin install https://github.com/swainjo/made-to-spec
 ```
 
-**T3 Code** uses the plugins of the agent it runs. Install it for Claude Code or Antigravity as above, and it will be there in T3 Code too.
+**T3 Code** with Claude uses the plugins you installed for Claude Code. With Antigravity it needs one more step, because T3 Code 0.1.13 does not load installed Antigravity plugins ([known bug](https://github.com/pingdotgg/t3code/issues/28116)). Use Antigravity in T3 Code once, install Made-to-spec for Antigravity as above, then link it:
+
+```bash
+for d in ~/.t3/userdata/providers/antigravity/*/config; do mkdir -p "$d/plugins" && ln -s ~/.gemini/config/plugins/made-to-spec "$d/plugins/"; done
+```
+
+Link `superpowers` or `mattpocock-skills` the same way if you use them. This has been tested on macOS only.
 
 Start a new session afterwards, so that the skills load.
 
