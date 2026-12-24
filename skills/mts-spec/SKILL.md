@@ -77,7 +77,7 @@ The outcome and who it is for, in a few sentences. Include what happens today if
 
 ## 4. Cold-read
 
-A reader with no memory of the conversation checks whether the draft makes sense alone. It is required for a new feature. For a small fix, offer it. The user can always skip it.
+A reader with no memory of the conversation checks whether the draft makes sense alone. It is required for a new feature. For a small fix, offer it, and wait for the answer before step 5. The user can always skip it, but only the user: never write that they skipped it before they have.
 
 Use the tool named by `cold_read`:
 

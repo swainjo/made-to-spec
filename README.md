@@ -2,27 +2,83 @@
 
 Agent skills that turn a request into a clear spec in your tracker, then check the finished work against it. How the work gets built is up to you and your tools.
 
-**Status:** in development. Nothing to install yet.
+**Status:** v0.1 is being tested and is not released yet. See [what has been tested](docs/host-trials.md).
 
-## Planned for v0.1
+## What it does
 
-- **Hosts:** Antigravity, Claude Code and T3 Code.
-- **Trackers:** Linear, GitHub Issues, or Markdown track files in your repo. One per project.
-- **Skills:** `mts-setup`, `mts-spec`, `mts-start` and `mts-close`.
+| Skill | What it does |
+|---|---|
+| `mts-setup` | Sets a project up: which tracker, who decides that work is done, and which tools to use for interviews and reviews. |
+| `mts-spec` | Turns a request into an approved spec, saved as an item in your tracker. |
+| `mts-start` | Marks the item in progress and hands it to whatever builds it: this session, another tool or a person. |
+| `mts-close` | Checks the finished work against each acceptance criterion, records the evidence, and sets the state. |
+
+It works in Antigravity, Claude Code and T3 Code. Each project uses one tracker: Linear, GitHub Issues, or Markdown files in the repo.
+
+## Install
+
+You need Python 3.9 or later, and git.
+
+**Claude Code**
+
+```bash
+claude plugin marketplace add swainjo/made-to-spec
+```
+
+```bash
+claude plugin install made-to-spec@made-to-spec
+```
+
+**Antigravity**
+
+```bash
+agy plugin install https://github.com/swainjo/made-to-spec
+```
+
+**T3 Code** uses the plugins of the agent it runs. Install it for Claude Code or Antigravity as above, and it will be there in T3 Code too.
+
+Start a new session afterwards, so that the skills load.
+
+### Your tracker
+
+- **GitHub Issues:** install the [`gh`](https://cli.github.com) command and sign in.
+- **Linear:** connect Linear's MCP server to your agent, for example with its Linear plugin or connector. You don't need an API key. If you do set one in `LINEAR_API_KEY`, the script talks to Linear directly, but that has only been tested against a stand-in for Linear.
+- **Markdown files:** nothing to set up.
+
+### Interview and review tools
+
+Made-to-spec doesn't bring its own. It uses ones you already have, and works without them:
+
+- **Interview:** [`grilling`](https://github.com/mattpocock/skills), [Superpowers](https://github.com/obra/superpowers) brainstorming, or Antigravity's built-in `/grill-me`.
+- **Cold-read**, where a reader with no memory of the conversation checks that the spec makes sense alone: Superpowers, Google's [elephant-goldfish-model](https://github.com/google/elephant-goldfish-model), or any reviewer you run yourself.
+
+`mts-setup` shows which ones you have, and how to install the others.
+
+## Use
+
+Ask your agent in plain words, or name the skill:
+
+1. "Set up made-to-spec in this project." Once per project.
+2. "Use mts-spec: sailors want a weekly view of the tides." Answer the questions, then approve the text.
+3. "Start #1 and build it." To have another tool build it, say so: "Start #1, Codex will build it." You get a prompt to paste.
+4. "Close #1." The agent runs this itself when it finishes the work. Run it again after you merge.
+
+Nothing reaches `done` just because an agent says so. With the `explicit` policy, you say it is done. With `on-merge`, merging the PR does.
 
 ## Development
 
-The tracker script is `scripts/mts.py`. It needs Python 3.9 or later. What else it needs depends on the tracker:
-
-- **GitHub Issues:** the [`gh`](https://cli.github.com) command, signed in.
-- **Linear:** a personal API key in `LINEAR_API_KEY`. This route has only been tested against a stand-in for Linear, not the real service. The key is only for the script: the skills will also work through Linear's MCP server, with no key.
-- **Markdown track files:** nothing.
-
-To run the tests:
+The tracker script is `scripts/mts.py`. It uses only Python's standard library. To run the tests:
 
 ```bash
 uv run --no-project --with pytest pytest -q
 ```
+
+## Credits
+
+- [Conductor](https://github.com/gemini-cli-extensions/conductor): this project grew out of [a fork of it](https://github.com/swainjo/conductor).
+- Google's [elephant-goldfish-model](https://github.com/google/elephant-goldfish-model): the idea of having a spec read by someone with no memory of how it was written.
+- [Matt Pocock's skills](https://github.com/mattpocock/skills): the `grilling` interview.
+- [Superpowers](https://github.com/obra/superpowers): the brainstorming interview and the builder check.
 
 ## License
 
