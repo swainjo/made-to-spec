@@ -120,8 +120,8 @@ def test_spec_falls_back_when_a_tool_is_missing(spec):
 
 
 def test_spec_accepts_an_earlier_check_only_for_the_same_criteria(spec):
-    assert ("only if the text it read already had these acceptance criteria and non-goals"
-            in part(spec, "## 4.", "## 5."))
+    assert ("only if the text it read already had these acceptance criteria, with the same "
+            "checks, and these non-goals.") in part(spec, "## 4.", "## 5.")
 
 
 @pytest.mark.parametrize("skill", ["mts-setup", "mts-spec"])
@@ -179,6 +179,48 @@ def test_spec_draft_has_every_section():
     template = re.search(r"```markdown\n(.*?)```", text, re.S).group(1)
     assert re.findall(r"^## (.*)$", template, re.M) == [
         "Goal", "Acceptance criteria", "Non-goals", "Limits", "Decisions", "Open questions"]
+
+
+def test_spec_draft_nests_a_check_under_the_criterion():
+    text = (ROOT / "skills/mts-spec/SKILL.md").read_text(encoding="utf-8")
+    template = re.search(r"```markdown\n(.*?)```", text, re.S).group(1)
+    criteria = re.search(r"## Acceptance criteria\n\n(.*?)\n\n## ", template, re.S).group(1)
+    assert re.fullmatch(r"- \[ \] [^\n]+\n  - Check: [^\n]+", criteria)
+
+
+def test_spec_names_the_five_kinds_of_check(spec):
+    assert ("It is one of five kinds: "
+            "- a command, and what it must print or return "
+            "- a test, described by what it must prove "
+            "- steps to do in the running software, and what must be seen "
+            "- a file in the repo to read, and what must be found in it, only for a criterion "
+            "about what the repo contains "
+            "- `person`, with who must look and why a machine can't") in part(spec, "## 3.", "## 4.")
+
+
+def test_spec_says_what_a_check_holds(spec):
+    assert ("A check says what to run and what to see. It may name a command or a test that does "
+            "not exist yet.") in part(spec, "## 3.", "## 4.")
+
+
+def test_spec_shows_no_draft_with_a_criterion_that_has_no_check(spec):
+    approve = part(spec, "## 5.")
+    rule = ("Do not show the draft while a new or changed acceptance criterion has no `Check:` "
+            "line.")
+    assert approve.index(rule) < approve.index("Show the title and the full draft")
+
+
+def test_spec_reads_again_when_a_check_changed(spec):
+    assert ("do the cold-read again, at most two rounds in all. A `Check:` line counts as part of "
+            "its criterion, so a changed check means another cold-read.") in part(
+                spec, "## 4.", "## 5.")
+
+
+def test_spec_offers_checks_for_unchanged_criteria(spec):
+    # Before the cold-read, so that it reads the checks too.
+    assert ("When you change an existing item, offer to add checks to the criteria you leave "
+            "unchanged that have none. If the user says no, go on without them: an item can have "
+            "checks on only some of its criteria.") in part(spec, "## 3.", "## 4.")
 
 
 # --- mts-start -------------------------------------------------------------
@@ -298,6 +340,51 @@ def test_close_offers_lasting_decisions_before_recording(close):
     assert "mts.py comment" not in part(close, "# Close", "## 5.").replace(
         "`mts.py comment ID --body-file FILE --execute`, as in step 5", "")
     assert "go straight to step 6" in part(close, "## 2.", "## 3.")  # a re-run skips step 4
+
+
+def test_close_asks_before_it_runs_the_checks(close):
+    check = part(close, "## 3.", "## 4.")
+    ask = ("Before you run anything from the item's `Check:` lines, list every command and every "
+           "set of steps you are about to run, including the commands for the tests you picked, "
+           "and wait for a yes. Do this on each run of this skill, even if the user said yes "
+           "before. After a no, run none of them, record nothing and stop.")
+    assert "Read the whole change." in check
+    assert check.index(ask) < check.index("Run each check as it is written.")
+
+
+@pytest.mark.parametrize("rule", [
+    "Run each check as it is written. What you saw is the evidence.",
+    "**The check fails:** not met.",
+    "**The check passes:** met, unless the change itself clearly shows that the criterion is not "
+    "true, for example a result that is written into the code. Then it is not met, and the row "
+    "says what you found.",
+    "**The check is a test:** run the project's test or tests that prove what the check "
+    "describes. If no test proves it, the row is not met.",
+    "**The check is wrong,** for example because it names a command that was renamed, or a file "
+    "outside the repo to read: not met. Say why, and point to `mts-spec` to correct the item. Do "
+    "not use another check in its place, and do not read that file.",
+    "**The check is right but can't be run here,** for example because it needs a device, a login "
+    "or a system that this host can't reach: not verifiable.",
+    "**The check is `person`:** not verifiable, so the user has to accept it.",
+    "**The criterion has no `Check:` line:** choose how to check it yourself, also when other "
+    "criteria of the item have one."])
+def test_close_follows_the_check(close, rule):
+    assert rule in part(close, "## 3.", "## 4.")
+
+
+def test_close_records_the_check_in_the_evidence(close):
+    check = part(close, "## 3.", "## 4.")
+    assert "Copy each criterion and limit word for word into a table, without its `Check:` line:" in check
+    assert ("| the text from the item | met, not met or not verifiable | the check, quoted, and "
+            "what you saw. Without a check: the command and its result, or the file and line |"
+            ) in check
+    assert "Write a `|` inside a cell as `\\|`" in check
+
+
+def test_close_checks_again_when_a_check_changed(close):
+    assert ("- No `Check:` line was added, changed or removed since. Compare each one with the "
+            "check quoted in the Evidence cell, by its words, because a tracker may tidy the "
+            "Markdown.") in part(close, "## 2.", "## 3.")
 
 
 def test_close_covers_linear_without_a_key(close):

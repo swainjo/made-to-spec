@@ -53,6 +53,7 @@ The outcome and who it is for, in a few sentences. Include what happens today if
 ## Acceptance criteria
 
 - [ ] One result per line that someone new to the project could check and answer yes or no.
+  - Check: what to run or do, and what must be seen.
 
 ## Non-goals
 
@@ -73,6 +74,13 @@ The outcome and who it is for, in a few sentences. Include what happens today if
 
 - Put anything the user has not settled under Open questions. Do not turn it into a guess.
 - Say what the result must be, not how to build it. What people see or type, such as command names, messages and formats, is part of the result. Include a choice about the inside of the code only if the user made it.
+- Give every new or changed acceptance criterion its own `Check:` line, nested under it. A check says what to run and what to see. It may name a command or a test that does not exist yet. It is one of five kinds:
+  - a command, and what it must print or return
+  - a test, described by what it must prove
+  - steps to do in the running software, and what must be seen
+  - a file in the repo to read, and what must be found in it, only for a criterion about what the repo contains
+  - `person`, with who must look and why a machine can't
+- When you change an existing item, offer to add checks to the criteria you leave unchanged that have none. If the user says no, go on without them: an item can have checks on only some of its criteria.
 - If the request is several pieces of work that could be finished separately, suggest a parent item with a child item for each, and write one draft per item. For small steps, use a checklist in one item.
 
 ## 4. Cold-read
@@ -83,7 +91,7 @@ Use the tool named by `cold_read`:
 
 | Setting | What to do |
 |---|---|
-| `superpowers` | If Superpowers did the interview and its builder check already ran on this design, accept that result, but only if the text it read already had these acceptance criteria and non-goals. Otherwise find `builder-check-prompt.md` in the folder of the Superpowers skill `brainstorming`, fill in the domain and the draft's path, and give that prompt to a fresh subagent. |
+| `superpowers` | If Superpowers did the interview and its builder check already ran on this design, accept that result, but only if the text it read already had these acceptance criteria, with the same checks, and these non-goals. Otherwise find `builder-check-prompt.md` in the folder of the Superpowers skill `brainstorming`, fill in the domain and the draft's path, and give that prompt to a fresh subagent. |
 | `egm` | Find `agents/comprehension.md` and `agents/implementation_readiness.md` in the `egm` plugin. EGM hides its skills from the agent, so look on disk, where this host keeps its plugins (Claude Code: `~/.claude/plugins/cache`). Start two fresh subagents, one for each file. Tell each to read its file and apply it to the draft, with Mode `REVIEW`, the draft's path as `ActiveScopeFiles`, the project root as `RelativeRoot`, and no `Target Standard`. |
 | `manual` | Show the draft's path and wait. The user runs any reviewer they like, such as `/egm:egm-review <path>` or a fresh session, and brings back what it found, or says to go on. |
 | `none` | Skip it. |
@@ -100,11 +108,11 @@ Then sort what comes back:
 - **Only the user can answer it:** ask them before step 5, not along with it, so that the text they approve is final. If they don't know either, it goes under Open questions.
 - **It is about how to build it:** leave it out. That is for whoever builds it.
 
-If the fixes added, removed or changed an acceptance criterion or a non-goal, do the cold-read again, at most two rounds in all. End the draft with a line saying what was done, such as `Cold-read: superpowers, 1 round` or `Cold-read: skipped by the user`.
+If the fixes added, removed or changed an acceptance criterion or a non-goal, do the cold-read again, at most two rounds in all. A `Check:` line counts as part of its criterion, so a changed check means another cold-read. End the draft with a line saying what was done, such as `Cold-read: superpowers, 1 round` or `Cold-read: skipped by the user`.
 
 ## 5. Approve, then save
 
-1. If this is a new session since the draft was written, do step 1 again and compare the draft with the item first. Show the title and the full draft, not a summary. For a new item, add where it will go. For an existing one, say what changes; its title stays as it is. If an open question has to be answered before the work can start, point it out.
+1. If this is a new session since the draft was written, do step 1 again and compare the draft with the item first. Do not show the draft while a new or changed acceptance criterion has no `Check:` line. Show the title and the full draft, not a summary. For a new item, add where it will go. For an existing one, say what changes; its title stays as it is. If an open question has to be answered before the work can start, point it out.
 2. Ask for approval. Wait for a clear yes. It covers saving the item too, so don't ask again for that. An approval given during the interview does not count, because the user had not seen this text. If they ask for changes, or approve with changes, make them and show the draft again.
 3. Save it:
    - Put the title always in single quotes, with each `'` in it written as `'\''`. In double quotes the shell would run parts of it.
