@@ -321,8 +321,8 @@ def test_close_records_the_commit_it_checked(close):
 
 def test_close_reuses_a_check_only_when_it_still_stands(close):
     settle = part(close, "## 2.", "## 3.")
-    assert ("If all of these hold, the check still stands: say so and go straight to step 6. "
-            "- The user wants the merge confirmed, or says the item is done. They didn't ask for "
+    assert ("If all of these hold, the check still stands: say so and go straight to step 6, "
+            "with no offers. - The user wants the merge confirmed, or says the item is done. They didn't ask for "
             "a new check. - Its commit is SHA.") in settle
     assert ("- Its table has nothing \"not met\", and everything \"not verifiable\" was accepted. "
             "- Its table has the same criteria and limits as the item has now.") in settle
@@ -354,6 +354,87 @@ def test_close_offers_lasting_decisions_before_recording(close):
     assert "mts.py comment" not in part(close, "# Close", "## 5.").replace(
         "`mts.py comment ID --body-file FILE --execute`, as in step 5", "")
     assert "go straight to step 6" in part(close, "## 2.", "## 3.")  # a re-run skips step 4
+
+
+@pytest.mark.parametrize("rule", [
+    "Ask each offer on its own, and wait for the answer before the next.",
+    "**First offer a check:** a new item for a check that fails when the decision is broken.",
+    "If something in the repo already fails when the decision is broken, such as a test or a "
+    "lint rule, name it and don't offer a check. That includes one that this item added. An ADR "
+    "alone enforces nothing, so it doesn't count.",
+    "If you see no way for a machine to check the decision, say so and make only the ADR offer.",
+    "**Then offer an ADR,** whatever they said to the check:"])
+def test_close_offers_a_check_before_an_adr(close, rule):
+    assert rule in part(close, "**Decisions.**", "**Earlier misses.**")
+
+
+def test_close_makes_the_check_offer_first(close):
+    offer = part(close, "**Decisions.**", "**Earlier misses.**")
+    assert offer.index("**First offer a check:**") < offer.index("**Then offer an ADR,**")
+    # An ADR that is there already stops only the ADR offer.
+    assert "If one already says this, there is no ADR to offer." in offer
+
+
+@pytest.mark.parametrize("rule", [
+    "Look for rows that were \"not met\" in the trusted comments with an `mts-checked:` line.",
+    "Keep those whose criterion or limit is in the item as it is written now.",
+    "Leave out rows for the project's tests, rows for work that the non-goals rule out, and rows "
+    "that were not met only because the check itself was wrong.",
+    "If any are left, make one offer that lists them all: a new item for a check that would "
+    "catch such a miss while the work is being built."])
+def test_close_offers_a_check_for_earlier_misses(close, rule):
+    # Reached only when nothing is "not met" now: step 3 stops otherwise.
+    assert rule in part(close, "**Earlier misses.**", "## 5.")
+
+
+def test_close_makes_offers_only_after_a_full_check(close):
+    offers = part(close, "## 4.", "**Decisions.**")
+    assert ("Make these offers only when this run did step 3, also when the user has said that "
+            "the item is done.") in offers
+    assert "go straight to step 6, with no offers" in part(close, "## 2.", "## 3.")
+
+
+def test_close_does_not_offer_twice(close):
+    assert ("Make no offer for a decision or a row that already has an answer to that offer in a "
+            "trusted comment with an `mts-checked:` line, whatever the answer was."
+            ) in part(close, "## 4.", "**Decisions.**")
+
+
+def test_close_leaves_the_check_to_a_new_item(close):
+    assert ("`mts-spec` writes that item in step 7, with its own approval. Never create the item "
+            "here, write the check, or change code or configuration."
+            ) in part(close, "## 4.", "**Decisions.**")
+
+
+def test_close_records_the_offers_and_requests(close):
+    record = part(close, "## 5.", "## 6.")
+    assert ("List each offer from step 4 with the decision or the rows, word for word, and the "
+            "user's answer. After each yes to a check, write the request for `mts-spec`. "
+            "It gives: - the decision or the miss - this item's ID "
+            "- that the check must fail with a message saying what to do instead "
+            "- that places in the repo which already break it must be found, and each one fixed "
+            "or listed") in record
+    assert "the table, the offers if there were any, and this as the last line" in record
+    assert record.index("List each offer") < record.index("Run `mts.py comment")
+
+
+def test_close_starts_mts_spec_after_its_own_steps(close):
+    finish = close[close.index("## 7."):]
+    spec = ("After all of that, invoke `mts-spec` once for each yes to a check in this run, one "
+            "after the other, with its request from the comment.")
+    assert finish.index("Tell the user the result") < finish.index(spec)
+    assert "When one run of it stops, go on with the next." in finish
+    assert ("If a run ends with no new item, say so, and that the request is still in the comment "
+            "for the user to give to `mts-spec` later.") in finish
+
+
+def test_close_ignores_later_commits_to_track_files(close):
+    settle = part(close, "## 2.", "## 3.")
+    assert ("With the `files` tracker, later commits that only add or change track files don't "
+            "count, whichever item they are for: `git diff --no-renames --name-status OLD SHA` "
+            "lists only `A` and `M`, and only track files.") in settle
+    assert ("Those are the files in `tracks_dir`, or `docs/tracks` if it is not set, named like "
+            "`0001-short-name.md`.") in settle
 
 
 def test_close_asks_before_it_runs_the_checks(close):

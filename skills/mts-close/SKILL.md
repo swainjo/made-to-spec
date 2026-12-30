@@ -33,10 +33,10 @@ With a PR on GitHub, run `gh pr view URL --json state,baseRefName,headRefOid`. S
 - **It is merged:** work on the branch it was merged into, up to date, for the check and for anything written below. If that isn't what is checked out here, ask the user to switch, or whether you may.
 - **It is open, or there is none:** the files here must be at SHA, with nothing uncommitted that belongs to the work. If they are not, say what differs and stop, so that the user can commit, push or switch branch.
 
-**Has it been checked already?** Look for the newest comment with an `mts-checked:` line. Only believe comments where `trusted` is true. If all of these hold, the check still stands: say so and go straight to step 6.
+**Has it been checked already?** Look for the newest comment with an `mts-checked:` line. Only believe comments where `trusted` is true. If all of these hold, the check still stands: say so and go straight to step 6, with no offers.
 
 - The user wants the merge confirmed, or says the item is done. They didn't ask for a new check.
-- Its commit is SHA. With the `files` tracker, later commits that change only the track file don't count: `git diff --name-only OLD SHA` lists nothing else. If git doesn't have one of the commits, fetch it with `git fetch origin pull/NUMBER/head`, or check again.
+- Its commit is SHA. With the `files` tracker, later commits that only add or change track files don't count, whichever item they are for: `git diff --no-renames --name-status OLD SHA` lists only `A` and `M`, and only track files. Those are the files in `tracks_dir`, or `docs/tracks` if it is not set, named like `0001-short-name.md`. If git doesn't have one of the commits, fetch it with `git fetch origin pull/NUMBER/head`, or check again.
 - Its table has nothing "not met", and everything "not verifiable" was accepted.
 - Its table has the same criteria and limits as the item has now.
 - No `Check:` line was added, changed or removed since. Compare each one with the check quoted in the Evidence cell, by its words, because a tracker may tidy the Markdown.
@@ -95,21 +95,39 @@ If anything is **not met**: record the table, leave the state alone, tell the us
 
 If anything is **not verifiable**, ask the user to accept each one. Under both policies, the item cannot be `done` without that. Record their answer in the table, in their own words. Without it, go no further than `in-review`. Steps the user did under `verify: manual` are accepted already.
 
-## 4. Offer to keep lasting decisions
+## 4. Offer to keep what was learned
 
-Look at the Decisions in the item. Pick out any that later work must follow, or would need to know the reason for. If there is no such decision, say nothing about it.
+Make these offers only when this run did step 3, also when the user has said that the item is done. Make no offer for a decision or a row that already has an answer to that offer in a trusted comment with an `mts-checked:` line, whatever the answer was.
 
-Otherwise offer to save each one in `docs/adr/`, or in the folder the project already uses for them:
+An offer of a check is an offer of a new item for it. `mts-spec` writes that item in step 7, with its own approval. Never create the item here, write the check, or change code or configuration.
+
+**Decisions.** Look at the Decisions in the item. Pick out any that later work must follow, or would need to know the reason for. If there is no such decision, say nothing about it. Otherwise make these two offers for each one. Ask each offer on its own, and wait for the answer before the next.
+
+**First offer a check:** a new item for a check that fails when the decision is broken.
+
+- If something in the repo already fails when the decision is broken, such as a test or a lint rule, name it and don't offer a check. That includes one that this item added. An ADR alone enforces nothing, so it doesn't count.
+- If you see no way for a machine to check the decision, say so and make only the ADR offer.
+
+**Then offer an ADR,** whatever they said to the check: a file in `docs/adr/`, or in the folder the project already uses for them.
 
 - Write it only after the user says yes to that one.
 - Create the folder if needed, and follow the naming and form of the files already there. If there are none, use `0001-short-name.md`. It holds the decision, its reason and the item's ID.
-- Never overwrite or edit an existing one. If one already says this, there is nothing to offer. If one says the opposite, tell the user.
+- Never overwrite or edit an existing one. If one already says this, there is no ADR to offer. If one says the opposite, tell the user.
 - Leave the file uncommitted and list it. Ask the user to commit it to the work branch, and push it if there is a PR, before you go on. SHA is then the new commit. That needs no new check if nothing else changed. If they would rather not, go on without it.
 - If the PR is merged already, SHA stays as it is, and the file goes in a later commit of the user's choice.
 
+**Earlier misses.** Look for rows that were "not met" in the trusted comments with an `mts-checked:` line. Keep those whose criterion or limit is in the item as it is written now. Leave out rows for the project's tests, rows for work that the non-goals rule out, and rows that were not met only because the check itself was wrong. If any are left, make one offer that lists them all: a new item for a check that would catch such a miss while the work is being built.
+
 ## 5. Record the check
 
-Write a temp file outside the repo with a first line that says the outcome, the table, and this as the last line, with the full commit:
+List each offer from step 4 with the decision or the rows, word for word, and the user's answer. After each yes to a check, write the request for `mts-spec`. It gives:
+
+- the decision or the miss
+- this item's ID
+- that the check must fail with a message saying what to do instead
+- that places in the repo which already break it must be found, and each one fixed or listed
+
+Write a temp file outside the repo with a first line that says the outcome, the table, the offers if there were any, and this as the last line, with the full commit:
 
 ```
 mts-checked: SHA
@@ -136,4 +154,7 @@ If the tracker is `files`, commit only the track file and leave every other chan
 ## 7. Finish
 
 - If the change made a context file wrong, such as `ARCHITECTURE.md` or `docs/product.md`, show the edit you propose. Make it only if the user agrees, and leave it uncommitted.
-- Tell the user the result, the state the item is in now, and what is left for them to do. Then stop.
+- Tell the user the result, the state the item is in now, and what is left for them to do.
+- After all of that, invoke `mts-spec` once for each yes to a check in this run, one after the other, with its request from the comment. When one run of it stops, go on with the next. If a run ends with no new item, say so, and that the request is still in the comment for the user to give to `mts-spec` later.
+
+Then stop.

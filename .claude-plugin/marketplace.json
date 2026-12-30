@@ -6,7 +6,7 @@
     {
       "name": "made-to-spec",
       "source": "./",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "description": "Turn a request into a clear spec in your tracker, then check the finished work against it."
     }
   ]
