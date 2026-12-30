@@ -67,6 +67,20 @@ def test_setup_asks_before_it_changes_or_installs(setup):
     assert "On PR or commit merge" in setup
 
 
+@pytest.mark.parametrize("words", [
+    "ask whether the project has a skill that drives its software, such as one that opens the app "
+    "and clicks through it. `mts-close` uses it to do the steps that a check asks for. Take its "
+    "name for `--verify`.",
+    "If the user names no skill, suggest `none`.",
+    "This setting is shared by everyone who works on the project, on every host.",
+    "Pass `--verify` only for a skill's name or `manual`, or to change a value that is already "
+    "set. Leaving it out means `none`.",
+    "Before you write one, say that everyone on the project needs Made-to-spec 0.1.2 or later, "
+    "because older versions refuse a config that has it."])
+def test_setup_asks_who_drives_the_software(setup, words):
+    assert words in part(setup, "## 2.", "## 3.")
+
+
 def test_the_linear_guide_covers_what_the_script_does():
     guide = flat("docs/linear-mcp.md")
     for words in ("mts-pr: `https://", "in backticks", "Linear's stored copy", "`mts:in-review`",
@@ -345,8 +359,8 @@ def test_close_offers_lasting_decisions_before_recording(close):
 def test_close_asks_before_it_runs_the_checks(close):
     check = part(close, "## 3.", "## 4.")
     ask = ("Before you run anything from the item's `Check:` lines, list every command and every "
-           "set of steps you are about to run, including the commands for the tests you picked, "
-           "and wait for a yes. Do this on each run of this skill, even if the user said yes "
+           "set of steps you are about to run, including the commands for the tests you picked "
+           "and who does the steps, and wait for a yes. Do this on each run of this skill, even if the user said yes "
            "before. After a no, run none of them, record nothing and stop.")
     assert "Read the whole change." in check
     assert check.index(ask) < check.index("Run each check as it is written.")
@@ -376,7 +390,7 @@ def test_close_records_the_check_in_the_evidence(close):
     check = part(close, "## 3.", "## 4.")
     assert "Copy each criterion and limit word for word into a table, without its `Check:` line:" in check
     assert ("| the text from the item | met, not met or not verifiable | the check, quoted, and "
-            "what you saw. Without a check: the command and its result, or the file and line |"
+            "what you saw. Without a check: what you ran or read, and what you saw |"
             ) in check
     assert "Write a `|` inside a cell as `\\|`" in check
 
@@ -385,6 +399,58 @@ def test_close_checks_again_when_a_check_changed(close):
     assert ("- No `Check:` line was added, changed or removed since. Compare each one with the "
             "check quoted in the Evidence cell, by its words, because a tracker may tidy the "
             "Markdown.") in part(close, "## 2.", "## 3.")
+
+
+def test_close_treats_limits_as_criteria(close):
+    assert ("Wherever these rules say \"criterion\", they also mean a point under Limits."
+            in part(close, "## 3.", "## 4."))
+
+
+@pytest.mark.parametrize("rule", [
+    "This holds for every criterion, with or without a `Check:` line, however old the item is.",
+    "**What the software does when it is used:** met needs evidence made by running it in this "
+    "run. That is a command and its output, a test run and its result, or a screenshot or "
+    "recording made now and named by its path or link. If it can't be run here, it is not "
+    "verifiable. It is never met from reading the code.",
+    "**What the repo contains,** such as a file, a setting or a sentence: a file and line is "
+    "enough. For any other criterion it is not evidence.",
+    "A test is evidence of what the software does only when it runs that behaviour. A test that "
+    "only reads text is evidence of what the repo contains.",
+    "**The check only reads a file, but the criterion is about what the software does:** the "
+    "check is wrong, so the row is not met until the item is corrected through `mts-spec`."])
+def test_close_wants_behaviour_to_be_run(close, rule):
+    assert rule in part(close, "## 3.", "## 4.")
+
+
+def test_close_keeps_results_from_before_the_evidence_rule(close):
+    assert ("A result recorded under older rules for evidence still stands if all of the above hold."
+            in part(close, "## 2.", "## 3."))
+
+
+def test_close_reads_the_verify_setting(close):
+    assert ("Read `tracker`, `done_policy` and `verify` in it. The policy is `explicit` if it is "
+            "not set, and `verify` is `none`.") in part(close, "## 1.", "## 2.")
+
+
+@pytest.mark.parametrize("rule", [
+    "Hands-on driving is doing steps in the running software, for a check that is steps to do, "
+    "or for a criterion without a check that needs it. `verify` decides who does that, and "
+    "nothing else. Always run commands, tests and file reads yourself.",
+    "| the name of a skill | Invoke that skill to do the steps. If it is not installed on this "
+    "host, say so, and ask whether to go on as `none` or to stop. |",
+    "| `manual` | The user does them. Show the steps, and wait until they say what they saw. If "
+    "that is the result asked for, the row is not verifiable, with their words in the evidence. "
+    "Those words are the acceptance, so don't ask for it again. If it is not, the row is not "
+    "met. |",
+    "| `none` | Do the steps yourself, with whatever this host has. |",
+    "Never record met for a check that was not run."])
+def test_close_lets_verify_decide_who_drives(close, rule):
+    assert rule in part(close, "## 3.", "## 4.")
+
+
+def test_close_does_not_ask_twice_after_manual_steps(close):
+    accept = part(close, "If anything is **not verifiable**", "## 4.")
+    assert "Steps the user did under `verify: manual` are accepted already." in accept
 
 
 def test_close_covers_linear_without_a_key(close):

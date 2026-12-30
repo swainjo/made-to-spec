@@ -60,6 +60,18 @@ Made-to-spec doesn't bring its own. It uses ones you already have, and works wit
 
 `mts-setup` shows which ones you have, and how to install the others.
 
+### Running your software
+
+`mts-close` proves what your software does by running it, not by reading the code. It runs commands and tests itself. Some checks need steps in the running software, such as opening a page and clicking a button. The setting `verify` in `.made-to-spec.yml` says who does those:
+
+| `verify` | Who does the steps |
+|---|---|
+| the name of a skill | The agent, with that skill. Use one that drives your software. |
+| `manual` | You. The agent shows you the steps and records what you saw. |
+| `none`, or not set | The agent, with whatever it has. |
+
+Everyone on the project needs version 0.1.2 or later before you set it.
+
 ## Use
 
 Ask your agent in plain words, or name the skill:

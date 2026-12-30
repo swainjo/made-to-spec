@@ -1,6 +1,6 @@
 ---
 name: mts-setup
-description: Use when a project needs to be set up for Made-to-spec, when an mts skill or mts.py says there is no .made-to-spec.yml, or when the user wants to change the tracker, done policy, interview tool or cold-read tool, or add product, architecture or quality documents.
+description: Use when a project needs to be set up for Made-to-spec, when an mts skill or mts.py says there is no .made-to-spec.yml, or when the user wants to change the tracker, done policy, interview tool, cold-read tool or verify skill, or add product, architecture or quality documents.
 ---
 
 # Set up Made-to-spec
@@ -53,6 +53,10 @@ If the user wants a tool that is missing, give the command for the host they are
 | `grilling` | `claude plugin install mattpocock-skills@claude-plugins-official` | `npx skills@latest add mattpocock/skills --skill grilling -a antigravity -g` |
 | `superpowers` | `claude plugin install superpowers@claude-plugins-official` | `agy plugin install https://github.com/obra/superpowers` |
 | `egm` | `claude plugin marketplace add google/elephant-goldfish-model`, then `claude plugin install egm@egm` | `agy plugin install https://github.com/google/elephant-goldfish-model` |
+
+Then ask whether the project has a skill that drives its software, such as one that opens the app and clicks through it. `mts-close` uses it to do the steps that a check asks for. Take its name for `--verify`. If the user wants to do the steps by hand, that is `manual`. If the user names no skill, suggest `none`. This setting is shared by everyone who works on the project, on every host.
+
+Pass `--verify` only for a skill's name or `manual`, or to change a value that is already set. Leaving it out means `none`. Before you write one, say that everyone on the project needs Made-to-spec 0.1.2 or later, because older versions refuse a config that has it.
 
 ## 3. Write the setup
 

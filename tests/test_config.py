@@ -35,12 +35,26 @@ def test_init_needs_a_tracker_the_first_time(fresh):
 def test_init_writes_every_key(fresh):
     result = fresh.run("init", "--tracker", "linear", "--linear-team", "My Team",
                        "--done-policy", "on-merge", "--interview", "grilling",
-                       "--cold-read", "egm", "--state-in-review", "QA",
+                       "--cold-read", "egm", "--verify", "drive-app", "--state-in-review", "QA",
                        "--state-blocked", "On hold", "--execute")
     assert result.code == 0
     assert config(fresh) == (
         "tracker: linear\ndone_policy: on-merge\nlinear_team: My Team\n"
-        "interview: grilling\ncold_read: egm\nstate_in_review: QA\nstate_blocked: On hold\n")
+        "interview: grilling\ncold_read: egm\nverify: drive-app\nstate_in_review: QA\n"
+        "state_blocked: On hold\n")
+
+
+@pytest.mark.parametrize("value", ["manual", "none", "drive-app", "my-plugin:drive-app"])
+def test_verify_takes_any_one_name(fresh, value):
+    fresh.ok("init", "--tracker", "files", "--verify", value, "--execute")
+    assert config(fresh) == f"tracker: files\ndone_policy: explicit\nverify: {value}\n"
+    assert fresh.ok("list") == {"items": []}
+
+
+def test_verify_is_not_needed_or_added(fresh):
+    fresh.ok("init", "--tracker", "files", "--execute")
+    assert "verify" not in config(fresh)
+    assert fresh.ok("list") == {"items": []}
 
 
 def test_init_twice_changes_nothing(fresh):
@@ -88,6 +102,11 @@ def test_changing_tracker_needs_the_flag(fresh, monkeypatch):
     ["--tracker", "linear", "--linear-team", "a\nb: c"],
     ["--tracker", "linear", "--linear-team", "a #b"],
     ["--tracker", "linear", "--linear-team", " "],
+    ["--tracker", "files", "--verify", "drive app"],
+    ["--tracker", "files", "--verify", "drive\tapp"],
+    ["--tracker", "files", "--verify", "drive\napp"],
+    ["--tracker", "files", "--verify", "drive\n"],
+    ["--tracker", "files", "--verify", ""],
 ])
 def test_init_refuses_bad_values(fresh, args):
     result = fresh.run("init", *args, "--execute")
@@ -107,6 +126,8 @@ def test_init_refuses_bad_values(fresh, args):
     "tracker: linear\nlinear_team: X\nstate_in_review: QA\nstate_blocked: qa\n",
     "tracker: files\ntracks_dir: ../x\n",
     "tracker: files\n  nested: 1\n",
+    "tracker: files\nverify: drive app\n",
+    "tracker: files\nverify:\n",
 ])
 def test_a_bad_config_is_refused(files, text):
     (files.root / NAME).write_text(text)

@@ -114,7 +114,7 @@ OWNER = {
     "state_blocked": "linear",
 }
 KEYS = ("tracker", "done_policy", "linear_team", "github_repo", "tracks_dir",
-        "interview", "cold_read", "state_in_review", "state_blocked")
+        "interview", "cold_read", "verify", "state_in_review", "state_blocked")
 REQUIRED = {"linear": "linear_team", "github": "github_repo"}
 
 CONFIG_LINE = re.compile(r"([a-z_]+):(?:[ \t]+(.*?))?([ \t]+#.*|[ \t]*)")
@@ -155,6 +155,8 @@ def check_config(values: dict) -> None:
     if values["tracker"] == "linear" and same_name(
             values.get("state_in_review", "In Review"), values.get("state_blocked", "Blocked")):
         raise ValueError("'state_in_review' and 'state_blocked' must be different states")
+    if re.search(r"\s", values.get("verify", "")):
+        raise ValueError("'verify' must be manual, none or one skill's name, with no spaces")
     if "tracks_dir" in values:
         parts = values["tracks_dir"].lower().replace("\\", "/").split("/")
         if (Path(values["tracks_dir"]).is_absolute() or ".." in parts or ".git" in parts
