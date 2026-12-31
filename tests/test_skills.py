@@ -81,6 +81,29 @@ def test_setup_asks_who_drives_the_software(setup, words):
     assert words in part(setup, "## 2.", "## 3.")
 
 
+@pytest.mark.parametrize("words", [
+    "In `docs/quality.md`, write each limit with a number or a yes-or-no condition, and under it "
+    "a line that starts with `Measure:` and says what to run to get the result:",
+    "- If the user gives no measure for a limit, write `Measure: not measured`.",
+    "- If the user gives no number or condition, write \"Not decided\" in its place.",
+    "- Never make up a measure, a number or a condition."])
+def test_setup_writes_a_measure_for_each_limit(setup, words):
+    assert words in part(setup, "## 5.", "## 6.")
+
+
+def test_setup_shows_the_form_of_a_limit():
+    text = (ROOT / "skills/mts-setup/SKILL.md").read_text(encoding="utf-8")
+    form = re.search(r"```markdown\n(.*?)```", text, re.S).group(1)
+    assert re.fullmatch(r"- [^\n]+\n  - Measure: [^\n]+\n", form)
+
+
+def test_setup_reports_on_existing_limits_and_leaves_them(setup):
+    assert ("If the project already has `docs/quality.md`, or a document that does its job, never "
+            "change it. Read it and tell the user which of its limits have no measure, and which "
+            "have no number or condition. `Measure: not measured` counts as no measure. Do this "
+            "even if the user wants none of the documents.") in part(setup, "## 5.", "## 6.")
+
+
 def test_the_linear_guide_covers_what_the_script_does():
     guide = flat("docs/linear-mcp.md")
     for words in ("mts-pr: `https://", "in backticks", "Linear's stored copy", "`mts:in-review`",
@@ -134,8 +157,8 @@ def test_spec_falls_back_when_a_tool_is_missing(spec):
 
 
 def test_spec_accepts_an_earlier_check_only_for_the_same_criteria(spec):
-    assert ("only if the text it read already had these acceptance criteria, with the same "
-            "checks, and these non-goals.") in part(spec, "## 4.", "## 5.")
+    assert ("only if the text it read already had these acceptance criteria and limits, with the "
+            "same checks, and these non-goals.") in part(spec, "## 4.", "## 5.")
 
 
 @pytest.mark.parametrize("skill", ["mts-setup", "mts-spec"])
@@ -202,6 +225,28 @@ def test_spec_draft_nests_a_check_under_the_criterion():
     assert re.fullmatch(r"- \[ \] [^\n]+\n  - Check: [^\n]+", criteria)
 
 
+def test_spec_draft_nests_a_check_under_the_limit():
+    text = (ROOT / "skills/mts-spec/SKILL.md").read_text(encoding="utf-8")
+    template = re.search(r"```markdown\n(.*?)```", text, re.S).group(1)
+    limits = re.search(r"## Limits\n\n(.*?)\n\n## ", template, re.S).group(1)
+    assert re.fullmatch(r"- [^\n]+\n  - Check: [^\n]+", limits)
+
+
+@pytest.mark.parametrize("rule", [
+    "Copy each limit that applies with its number or condition, and nest a `Check:` line under "
+    "it. Take the check from the limit's `Measure:` line, and write it as one of the five kinds "
+    "above.",
+    "Before the cold-read, tell the user about each new or changed limit that is not complete, "
+    "and settle it with them. Never make up what is missing.",
+    "**It has no measure,** or its measure is `not measured`: the user either gives a check for "
+    "this item or leaves the limit out. Offer a `person` check as a third choice only if someone "
+    "must look and a machine can't. Having no measure yet is not a reason for one.",
+    "**It has no number or condition,** for example because it says \"Not decided\": leave the "
+    "limit out, unless the user gives one for this item."])
+def test_spec_takes_the_check_of_a_limit_from_its_measure(spec, rule):
+    assert rule in part(spec, "## 3.", "## 4.")
+
+
 def test_spec_names_the_five_kinds_of_check(spec):
     assert ("It is one of five kinds: "
             "- a command, and what it must print or return "
@@ -217,24 +262,26 @@ def test_spec_says_what_a_check_holds(spec):
             "not exist yet.") in part(spec, "## 3.", "## 4.")
 
 
-def test_spec_shows_no_draft_with_a_criterion_that_has_no_check(spec):
+def test_spec_shows_no_draft_with_a_criterion_or_limit_that_has_no_check(spec):
     approve = part(spec, "## 5.")
-    rule = ("Do not show the draft while a new or changed acceptance criterion has no `Check:` "
-            "line.")
+    rule = ("Do not show the draft while a new or changed acceptance criterion or limit has no "
+            "`Check:` line.")
     assert approve.index(rule) < approve.index("Show the title and the full draft")
 
 
 def test_spec_reads_again_when_a_check_changed(spec):
-    assert ("do the cold-read again, at most two rounds in all. A `Check:` line counts as part of "
-            "its criterion, so a changed check means another cold-read.") in part(
+    assert ("If the fixes added, removed or changed an acceptance criterion, a limit or a "
+            "non-goal, do the cold-read again, at most two rounds in all. A `Check:` line counts "
+            "as part of its criterion or limit, so a changed check means another cold-read."
+            ) in part(
                 spec, "## 4.", "## 5.")
 
 
-def test_spec_offers_checks_for_unchanged_criteria(spec):
+def test_spec_offers_checks_for_unchanged_criteria_and_limits(spec):
     # Before the cold-read, so that it reads the checks too.
-    assert ("When you change an existing item, offer to add checks to the criteria you leave "
-            "unchanged that have none. If the user says no, go on without them: an item can have "
-            "checks on only some of its criteria.") in part(spec, "## 3.", "## 4.")
+    assert ("When you change an existing item, offer to add checks to the criteria and limits you "
+            "leave unchanged that have none. If the user says no, go on without them: an item can "
+            "have checks on only some of its criteria and limits.") in part(spec, "## 3.", "## 4.")
 
 
 # --- mts-start -------------------------------------------------------------
@@ -483,8 +530,18 @@ def test_close_checks_again_when_a_check_changed(close):
 
 
 def test_close_treats_limits_as_criteria(close):
-    assert ("Wherever these rules say \"criterion\", they also mean a point under Limits."
-            in part(close, "## 3.", "## 4."))
+    check = part(close, "## 3.", "## 4.")
+    rule = "Wherever these rules say \"criterion\", they also mean a point under Limits."
+    # Said first, so that it covers a wrong check, one that can't run here, and no check at all.
+    for later in ("**The check is wrong,**", "**The check is right but can't be run here,**",
+                  "**The criterion has no `Check:` line:**"):
+        assert check.index(rule) < check.index(later)
+
+
+def test_close_compares_a_limit_with_its_number(close):
+    assert ("Run each check as it is written. What you saw is the evidence. For a limit, that is "
+            "the result next to the number or condition it has to meet."
+            ) in part(close, "## 3.", "## 4.")
 
 
 @pytest.mark.parametrize("rule", [
