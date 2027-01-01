@@ -213,6 +213,10 @@ READABLE = {
     "columns in another order": "| **Result** | Criterion |\n|---|---|\n| met | not met |",
     "Windows line ends": (HEAD + "| a | met | b |").replace("\n", "\r\n"),
     "another table": "| Setting | Value |\n|---|---|\n| a | not met |\n\n" + table("met"),
+    "code blocks with other content": (
+        "```\n| a | b |\n```\n\n- Output:\n\n  ```\n  done\n  ```\n\n" + table("met")),
+    "an example in a long code block": (
+        "````\n```\n" + table("not met") + "```\n````\n\n" + table("met")),
     "an example in a code block": "```\n" + table("not met") + "```\n\n" + table("met"),
 }
 
@@ -244,6 +248,9 @@ UNREADABLE = {
     "a blank line in a cell": HEAD + "| a | met | one\n\ntwo |\n| b | not met | c |",
     "a second table after a line that starts with code": (
         f"{table('met')}\n```x``` is the command\n\n{table('maybe')}"),
+    # A bar that is not escaped moves the cells along.
+    "a row with a cell too many": HEAD + "| x|met | not met | y |",
+    "a row with a cell too few": HEAD + "| a | met |",
     "only a table in a code block": "```\n" + table("met") + "```",
 }
 
@@ -252,6 +259,42 @@ UNREADABLE = {
 def test_unreadable_tables(one, name):
     assert one(f"{UNREADABLE[name]}\n\nmts-checked: abc") == counts(
         items=1, checks=1, unreadable=1)
+
+
+LOST = {
+    "in a block quote": "> " + table("not met").rstrip("\n").replace("\n", "\n> "),
+    "in a block quote with no outer bars": "> A | Result\n> ---|---\n> a | not met",
+    "in a list": "- " + table("not met").rstrip("\n").replace("\n", "\n  "),
+    "in a list with no outer bars": "- A | Result\n  ---|---\n  a | not met",
+    "indented": "    " + table("not met").rstrip("\n").replace("\n", "\n    "),
+    "after indented backticks": "    ```\n\n" + table("not met"),
+    "after backticks that are never closed": "```\n\n" + table("not met"),
+    "after a code block in a list": "- ```\n  code\n  ```\n\n" + table("not met"),
+    "after a code block in a quote": "> ```\n> code\n\n" + table("not met") + "\n```\nx\n```",
+    "between two list code blocks": (
+        "- ```\n  x\n  ```\n\n" + table("not met") + "\n- ```\n  x\n  ```"),
+    "after a fence that closes with its list": (
+        "- a\n  ```\n  x\n\n" + table("not met") + "\n```\n"),
+    "after a fence of another kind": "```\nx\n```~~~\n```\n\n" + table("not met"),
+    "after backticks in HTML": "<pre>\n```\n</pre>\n\n" + table("not met") + "\n```\nx\n```\n```",
+    "after backticks in an HTML comment": (
+        "<!--\n```\n-->\n\n" + table("not met") + "\n```\nx\n```\n```"),
+    "in a quote right after another table": (
+        "| A | B |\n|---|---|\n> " + table("not met").rstrip("\n").replace("\n", "\n> ")),
+    "right after another table": "| A | B |\n|---|---|\n" + table("not met"),
+    "with a one-column rule": "Result\n:-:\nnot met",
+}
+
+
+@pytest.mark.parametrize("name", LOST)
+@pytest.mark.parametrize("order", ["last", "first"])
+def test_a_second_table_is_never_lost(one, name, order):
+    """It may be counted or make the comment unreadable, but not vanish."""
+    parts = [table("met"), LOST[name]]
+    body = "\n\n".join(parts if order == "last" else parts[::-1])
+    result = one(f"{body}\n\nmts-checked: abc")
+    assert result["first_check_passed"] == 0
+    assert result["unreadable"] == 1 or result["rows"]["not_met"] == 1
 
 
 def test_text_about_the_line_is_not_a_check(one):

@@ -1303,7 +1303,12 @@ class LinearTracker(RemoteTracker):
 # --- stats -----------------------------------------------------------------
 
 CHECKED_LINE = re.compile(r"^mts-checked:", re.M)
-FENCE = re.compile(r"[ \t]*(`{3,}(?![^\n]*`)|~{3,})")
+# What can come before a block inside a quote or a list.
+INSIDE = r"[ \t>]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+[ \t>]*)*"
+FENCE = re.compile(rf"({INSIDE})(`{{3,}}(?![^\n]*`)|~{{3,}})[ \t]*(.*)")
+RAW_HTML = re.compile(rf"^{INSIDE}<(?:!--|(?:pre|script|style|textarea)\b)", re.M | re.I)
+# A line that starts another block, or may be code.
+APART = re.compile(r" {4}| {0,3}(?:\t|>|(?:[-*+]|[0-9]+[.)])[ \t])")
 TABLE_RULE = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
 RESULT = re.compile(r"[*_`\s]*(met|not\s+met|not\s+verifiable)(?![^\W_])", re.I)
 
@@ -1314,41 +1319,65 @@ def cells(line: str) -> list:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line[line.startswith("|"):])]
 
 
-def outside_fences(text: str) -> list:
-    """The lines of text, with each line of a fenced code block left blank."""
-    lines, fence = [], ""
+def is_rule(line: str) -> bool:
+    """Whether this could be the line under a table's header, also in a quote."""
+    line = line.lstrip(" \t>")
+    return bool(TABLE_RULE.fullmatch(line)) and ("|" in line or ":" in line)
+
+
+def outside_fences(text: str) -> Optional[list]:
+    """The lines of text, with each line of a fenced code block left blank.
+
+    None if a table would be left out and it is not certain that it is code. Where
+    a block ends is only certain when its fences start at the margin.
+    """
+    lines, hidden = [], []
+    fence, certain = "", True
     for line in text.split("\n"):
-        mark = FENCE.match(line)
-        inside = bool(fence or mark)
+        mark = FENCE.fullmatch(line)
+        certain = certain and not (mark and mark[1])
+        if fence or mark:
+            hidden.append(line)
+            lines.append("")
+        else:
+            lines.append(line)
         if mark and not fence:
-            fence = mark[1]
-        elif mark and mark[1].startswith(fence) and not line[mark.end():].strip("`~ \t"):
+            fence = mark[2]
+        elif mark and mark[2].startswith(fence) and not mark[3]:
             fence = ""
-        lines.append("" if inside else line)
+    if (fence or not certain) and any(is_rule(line) for line in hidden):
+        return None
     return lines
 
 
 def read_results(body: str) -> Optional[list]:
     """The result of each row in a check comment, or None if any is unclear.
 
-    Nothing is guessed: a row that is skipped could be one that was not met.
+    Nothing is guessed: a row that is skipped could be one that was not met. So
+    tables in quotes, lists, indented text or raw HTML are not clear.
     """
     lines = outside_fences(CHECKED_LINE.sub(r"\n\g<0>", body))  # that line ends a table
+    if lines is None or RAW_HTML.search("\n".join(lines)):
+        return None
     results = []
     place = 0
     while place < len(lines):
-        head = cells(lines[place])
+        line = lines[place]
         rule = lines[place + 1] if place + 1 < len(lines) else ""
-        if "|" not in lines[place] or "|" not in rule or not TABLE_RULE.fullmatch(rule) or len(
-                cells(rule)) != len(head):
-            if lines[place].lstrip().startswith("|"):
-                return None  # a row cut off from its table
+        head = cells(line)
+        if not ("|" in line and "|" in rule and TABLE_RULE.fullmatch(rule)
+                and len(cells(rule)) == len(head)):
+            if is_rule(line) or line.lstrip(" \t>").startswith("|"):
+                return None  # part of a table that can't be read for certain
             place += 1
             continue
-        place += 2
-        start = place
+        start = place + 2
+        place = start
         while place < len(lines) and lines[place].strip():
             place += 1
+        if any(APART.match(each) for each in lines[start - 2:place]) or any(
+                is_rule(each) for each in lines[start:place]):
+            return None  # another block or table starts before this one ends
         names = [cell.strip("*_` ").lower() for cell in head]
         if "result" not in names:
             continue
@@ -1357,7 +1386,8 @@ def read_results(body: str) -> Optional[list]:
             return None
         for line in lines[start:place]:
             row = cells(line)
-            found = RESULT.match(row[column]) if column < len(row) else None
+            # With a cell too many or too few, the result may be in another column.
+            found = RESULT.match(row[column]) if len(row) == len(head) else None
             if not found:
                 return None
             results.append("_".join(found[1].lower().split()))
