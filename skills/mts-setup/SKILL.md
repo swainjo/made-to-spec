@@ -93,6 +93,19 @@ For each one the user wants:
 2. Write a short outline, about a page at most, from what the repo shows and what the user tells you. Ask one round of questions about what matters most and you can't find. Write "Not decided" for anything still open; do not make up a goal, limit or decision.
 3. Show it, and save it once the user approves.
 
+In `docs/quality.md`, write each limit with a number or a yes-or-no condition, and under it a line that starts with `Measure:` and says what to run to get the result:
+
+```markdown
+- What is limited, and the number or condition it has to meet.
+  - Measure: what to run to get the result.
+```
+
+- If the user gives no measure for a limit, write `Measure: not measured`.
+- If the user gives no number or condition, write "Not decided" in its place.
+- Never make up a measure, a number or a condition.
+
+If the project already has `docs/quality.md`, or a document that does its job, never change it. Read it and tell the user which of its limits have no measure, and which have no number or condition. `Measure: not measured` counts as no measure. Do this even if the user wants none of the documents.
+
 ## 6. Finish
 
 Do not commit. List every file you created or changed, compared with step 1, and tell the user to review and commit them. Say what is still open: tools to install, access to fix, the Linear setting, items left on an old tracker. For a new setup, say that `mts-spec` writes the first spec.
