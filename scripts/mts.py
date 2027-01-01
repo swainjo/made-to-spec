@@ -478,10 +478,17 @@ class FilesTracker:
     def show(self, item_id: str) -> dict:
         return self.item(self.track(item_id), self.load())
 
-    def comments(self, item_id: str) -> list:
-        parts = LOG_ENTRY.split(self.track(item_id).log)[1:]
+    @staticmethod
+    def entries(track: Track) -> list:
+        parts = LOG_ENTRY.split(track.log)[1:]
         return [{"created": created, "trusted": True, "body": body.strip("\n")}
                 for created, body in zip(parts[::2], parts[1::2])]
+
+    def comments(self, item_id: str) -> list:
+        return self.entries(self.track(item_id))
+
+    def check_comments(self) -> list:
+        return [self.entries(track) for track in self.load().values()]
 
     def list(self) -> list:
         tracks = self.load()
@@ -658,13 +665,17 @@ def tidy(text: Optional[str]) -> str:
 
 
 class RemoteTracker:
-    """Plans that are worded the same for GitHub and Linear.
+    """What is the same for GitHub and Linear, such as how plans are worded.
 
-    Subclasses provide fetch, state_of, pr_of, add_comment, set_body, check_state
-    and set_state.
+    Subclasses provide fetch, state_of, pr_of, trusted, add_comment, set_body,
+    check_state and set_state.
     """
 
     pr_format = "mts-pr: {}"
+
+    def comment(self, node: dict) -> dict:
+        return {"created": node["createdAt"], "trusted": self.trusted(node),
+                "body": tidy(node["body"])}
 
     def plan_update(self, item_id: str, body: str) -> Plan:
         issue = self.fetch(item_id)
@@ -875,9 +886,16 @@ class GitHubTracker(RemoteTracker):
         return self.item(self.fetch(item_id))
 
     def comments(self, item_id: str) -> list:
-        return [{"created": comment["createdAt"], "trusted": self.trusted(comment),
-                 "body": tidy(comment["body"])}
-                for comment in self.all_comments(self.fetch(item_id))]
+        return [self.comment(each) for each in self.all_comments(self.fetch(item_id))]
+
+    def check_comments(self) -> list:
+        found = []
+        for issue in all_pages(lambda cursor: self.in_repo("Issues", after=cursor)["issues"]):
+            recent = issue["comments"]
+            more = recent["pageInfo"]["hasPreviousPage"]
+            found.append([self.comment(each) for each in
+                          (self.all_comments(issue) if more else recent["nodes"])])
+        return found
 
     def list(self) -> list:
         return [self.item(issue) for issue in all_pages(
@@ -1158,10 +1176,16 @@ class LinearTracker(RemoteTracker):
         return self.item(issue, children, self.pr_of(issue))
 
     def comments(self, item_id: str) -> list:
-        return [{"created": comment["createdAt"], "trusted": self.trusted(comment),
-                 "body": tidy(comment["body"])}
-                for comment in self.comment_nodes(
-                    {"issue": {"id": {"eq": self.fetch(item_id)["id"]}}})]
+        return [self.comment(each) for each in self.comment_nodes(
+            {"issue": {"id": {"eq": self.fetch(item_id)["id"]}}})]
+
+    def check_comments(self) -> list:
+        ours = {"team": {"id": {"eq": self.team["id"]}}}
+        found = {issue["identifier"]: [] for issue in self.issues(ours)}
+        for each in self.comment_nodes({"issue": ours, "body": {"contains": "mts-checked:"}}):
+            if each["issue"]["identifier"] in found:  # not one that was deleted
+                found[each["issue"]["identifier"]].append(self.comment(each))
+        return list(found.values())
 
     def list(self) -> list:
         ours = {"team": {"id": {"eq": self.team["id"]}}}
@@ -1276,6 +1300,178 @@ class LinearTracker(RemoteTracker):
         self.api("UpdateIssue", id=issue["id"], input=change)
 
 
+# --- stats -----------------------------------------------------------------
+
+CHECKED_LINE = re.compile(r"^mts-checked:", re.M)
+# What can come before a block inside a quote or a list.
+INSIDE = r"[ \t>]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+[ \t>]*)*"
+FENCE = re.compile(rf"({INSIDE})(`{{3,}}(?![^\n]*`)|~{{3,}})[ \t]*(.*)")
+# HTML that runs to a closing mark of its own, and HTML that runs to a blank line.
+RAW_HTML = re.compile(rf"^{INSIDE}<(?:[!?]|(?:pre|script|style|textarea)\b)", re.M | re.I)
+HTML_START = re.compile(rf"{INSIDE}</?[a-z][a-z0-9-]*(?:[\s/>]|$)", re.I)
+HTML_TABLE = re.compile(r"<t(?:able|r|h|d)\b", re.I)
+CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
+# A line that starts another block, or may be code.
+APART = re.compile(r" {4}| {0,3}(?:\t|>|(?:[-*+]|[0-9]+[.)])[ \t])")
+TABLE_RULE = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
+RESULT = re.compile(r"[*_`\s]*(met|not\s+met|not\s+verifiable)(?![^\W_])", re.I)
+
+
+def is_blank(line: str) -> bool:
+    """Blank as Markdown sees it. To Python, a no-break space is blank too."""
+    return not line.strip(" \t")
+
+
+def cells(line: str) -> list:
+    """The cells of one table row. A bar written as \\| is part of a cell."""
+    line = re.sub(r"(?<!\\)\|$", "", line.strip(" \t"))
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", line[line.startswith("|"):])]
+
+
+def is_rule(line: str) -> bool:
+    """Whether this could be the line under a table's header, also in a quote."""
+    line = re.sub(r"\s", " ", line).lstrip(" >")
+    return bool(TABLE_RULE.fullmatch(line)) and ("|" in line or ":" in line)
+
+
+def has_html_table(lines: list) -> bool:
+    """Whether there is an HTML table that is not inside a code span."""
+    # A span can run on to the next line, so take each line alone and then all
+    # of a paragraph. It counts if either way shows it.
+    blocks = lines + re.split(r"\n[ \t]*\n", "\n".join(lines))
+    return any(HTML_TABLE.search(CODE_SPAN.sub("", block)) for block in blocks)
+
+
+def outside_fences(text: str) -> Optional[list]:
+    """The lines of text, with each line of a fenced code block left blank.
+
+    None if a table would be left out and it is not certain that it is code. Where
+    a block ends is only certain when its fences start at the margin and are not
+    right under HTML, where backticks are plain text.
+    """
+    lines, hidden = [], []
+    fence, certain, html = "", True, False
+    for line in text.split("\n"):
+        mark = FENCE.fullmatch(line)
+        html = not is_blank(line) and (html or not fence and bool(HTML_START.match(line)))
+        if html and (is_rule(line) or HTML_TABLE.search(line)):
+            return None
+        certain = certain and not (mark and (mark[1] or html))
+        if fence or mark:
+            hidden.append(line)
+            lines.append("")
+        else:
+            lines.append(line)
+        if mark and not fence:
+            fence = mark[2]
+        elif mark and mark[2].startswith(fence) and not mark[3]:
+            fence = ""
+    if (fence or not certain) and (
+            HTML_TABLE.search(text) or any(is_rule(line) for line in hidden)):
+        return None
+    return lines
+
+
+def read_results(body: str) -> Optional[list]:
+    """The result of each row in a check comment, or None if any is unclear.
+
+    Nothing is guessed: a row that is skipped could be one that was not met. So
+    tables in quotes, lists, indented text or raw HTML are not clear.
+    """
+    lines = outside_fences(CHECKED_LINE.sub(r"\n\g<0>", body))  # that line ends a table
+    if lines is None or RAW_HTML.search("\n".join(lines)) or has_html_table(lines):
+        return None
+    results = []
+    place = 0
+    while place < len(lines):
+        line = lines[place]
+        rule = lines[place + 1] if place + 1 < len(lines) else ""
+        head = cells(line)
+        if not ("|" in line and "|" in rule and TABLE_RULE.fullmatch(rule)
+                and len(cells(rule)) == len(head)):
+            if is_rule(line) or line.lstrip(" \t>").startswith("|"):
+                return None  # part of a table that can't be read for certain
+            place += 1
+            continue
+        start = place + 2
+        place = start
+        while place < len(lines) and not is_blank(lines[place]):
+            place += 1
+        if any(APART.match(each) for each in lines[start - 2:place]) or any(
+                is_rule(each) for each in lines[start:place]):
+            return None  # another block or table starts before this one ends
+        names = [re.sub(r"^[\W_]+|[\W_]+$", "", cell).lower() for cell in head]
+        if "result" not in names:
+            continue
+        column = names.index("result")
+        if start == place:
+            return None
+        for line in lines[start:place]:
+            row = cells(line)
+            # With a cell too many or too few, the result may be in another column.
+            found = RESULT.match(row[column]) if len(row) == len(head) else None
+            if not found:
+                return None
+            results.append("_".join(found[1].lower().split()))
+    return results or None
+
+
+def moment(value: str) -> datetime:
+    """A time as the trackers write it. Raises ValueError on anything else."""
+    time = datetime.fromisoformat(re.sub(r"[Zz]$", "+00:00", value))
+    return time if time.tzinfo else time.replace(tzinfo=timezone.utc)
+
+
+def count_checks(items: list) -> dict:
+    """Count the check comments. Takes one list of comments for each item."""
+    rows = {"met": 0, "not_met": 0, "not_verifiable": 0}
+    total = {"items_checked": 0, "first_check_passed": 0, "checks": 0, "rows": rows,
+             "unreadable": 0}
+    for comments in items:
+        # A carriage return ends a line in Markdown, also without a line feed.
+        comments = [{**each, "body": re.sub(r"\r\n?", "\n", each["body"])} for each in comments]
+        checks = sorted((each for each in comments
+                         if each["trusted"] and CHECKED_LINE.search(each["body"])),
+                        key=lambda each: moment(each["created"]))
+        if not checks:
+            continue
+        results = [read_results(each["body"]) for each in checks]
+        total["items_checked"] += 1
+        total["checks"] += len(results)
+        total["unreadable"] += results.count(None)
+        if results[0] and "not_met" not in results[0]:
+            total["first_check_passed"] += 1
+        for result in results[-1] or []:
+            rows[result] += 1
+    return total
+
+
+def read_items(name: str) -> list:
+    """The comments of each item in a file, in the form show --comments prints."""
+    try:
+        items = json.loads(read_body(name))
+    except ValueError as error:
+        raise Refused(f"{name} is not JSON: {error}")
+    if not isinstance(items, list):
+        raise Refused(f"{name} must hold a JSON list of items")
+    found = []
+    for number, item in enumerate(items, 1):
+        comments = item.get("comments") if isinstance(item, dict) else None
+        if not isinstance(comments, list):
+            raise Refused(f"{name}: item {number} has no list of comments")
+        for each in comments:
+            try:
+                moment(each["created"])
+                usable = isinstance(each["trusted"], bool) and isinstance(each["body"], str)
+            except (KeyError, TypeError, ValueError):
+                usable = False
+            if not usable:
+                raise Refused(f"{name}: item {number} has a comment without a usable created, "
+                              "trusted and body")
+        found.append([{**each, "body": tidy(each["body"])} for each in comments])
+    return found
+
+
 # --- commands --------------------------------------------------------------
 
 BACKENDS = {"files": FilesTracker, "github": GitHubTracker, "linear": LinearTracker}
@@ -1334,7 +1530,12 @@ def dispatch(args: argparse.Namespace, root: Path) -> dict:
             plan.run()
         return {"executed": args.execute, "plan": plan.lines, "item": None}
 
+    if args.command == "stats" and args.items is not None:
+        return count_checks(read_items(args.items))
+
     tracker = open_tracker(root)
+    if args.command == "stats":
+        return count_checks(tracker.check_comments())
     if args.command == "show":
         item = tracker.show(args.id)
         if args.comments:
@@ -1407,6 +1608,11 @@ def build_parser() -> Parser:
 
     listing = add("list", "print every item, without bodies", item=False, writes=False)
     listing.add_argument("--state", choices=STATES)
+
+    stats = add("stats", "count the checks that mts-close recorded", item=False, writes=False)
+    stats.add_argument("--items", metavar="FILE",
+                       help="count from a JSON list of items, each as show --comments prints it, "
+                            "in place of the tracker")
 
     create = add("create", "add an item, in backlog", item=False)
     create.add_argument("--title", required=True, type=one_line)

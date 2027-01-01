@@ -366,6 +366,15 @@ def test_close_records_the_commit_it_checked(close):
     assert "the check was of an older commit, so check everything again" in close
 
 
+def test_close_records_checks_that_stats_can_count(close):
+    check = part(close, "## 3.", "## 4.")
+    assert ("- Begin each Result cell with exactly `met`, `not met` or `not verifiable`. Other text "
+            "may follow. `mts.py stats` counts these.") in check
+    assert ("Recording is `mts.py comment ID --body-file FILE --execute`, as in step 5. That "
+            "comment also ends with the `mts-checked:` line.") in part(
+                check, "If anything is **not met**")
+
+
 def test_close_reuses_a_check_only_when_it_still_stands(close):
     settle = part(close, "## 2.", "## 3.")
     assert ("If all of these hold, the check still stands: say so and go straight to step 6, "
