@@ -1306,7 +1306,11 @@ CHECKED_LINE = re.compile(r"^mts-checked:", re.M)
 # What can come before a block inside a quote or a list.
 INSIDE = r"[ \t>]*(?:(?:[-*+]|[0-9]+[.)])[ \t]+[ \t>]*)*"
 FENCE = re.compile(rf"({INSIDE})(`{{3,}}(?![^\n]*`)|~{{3,}})[ \t]*(.*)")
-RAW_HTML = re.compile(rf"^{INSIDE}<(?:!--|(?:pre|script|style|textarea)\b)", re.M | re.I)
+# HTML that runs to a closing mark of its own, and HTML that runs to a blank line.
+RAW_HTML = re.compile(rf"^{INSIDE}<(?:[!?]|(?:pre|script|style|textarea)\b)", re.M | re.I)
+HTML_START = re.compile(rf"{INSIDE}</?[a-z][a-z0-9-]*(?:[\s/>]|$)", re.I)
+HTML_TABLE = re.compile(r"<t(?:able|r|h|d)\b", re.I)
+CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`).+?(?<!`)\1(?!`)", re.S)
 # A line that starts another block, or may be code.
 APART = re.compile(r" {4}| {0,3}(?:\t|>|(?:[-*+]|[0-9]+[.)])[ \t])")
 TABLE_RULE = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
@@ -1325,17 +1329,29 @@ def is_rule(line: str) -> bool:
     return bool(TABLE_RULE.fullmatch(line)) and ("|" in line or ":" in line)
 
 
+def has_html_table(lines: list) -> bool:
+    """Whether there is an HTML table that is not inside a code span."""
+    # A span can run on to the next line, so take each line alone and then all
+    # of a paragraph. It counts if either way shows it.
+    blocks = lines + re.split(r"\n[ \t]*\n", "\n".join(lines))
+    return any(HTML_TABLE.search(CODE_SPAN.sub("", block)) for block in blocks)
+
+
 def outside_fences(text: str) -> Optional[list]:
     """The lines of text, with each line of a fenced code block left blank.
 
     None if a table would be left out and it is not certain that it is code. Where
-    a block ends is only certain when its fences start at the margin.
+    a block ends is only certain when its fences start at the margin and are not
+    right under HTML, where backticks are plain text.
     """
     lines, hidden = [], []
-    fence, certain = "", True
+    fence, certain, html = "", True, False
     for line in text.split("\n"):
         mark = FENCE.fullmatch(line)
-        certain = certain and not (mark and mark[1])
+        html = bool(line.strip()) and (html or not fence and bool(HTML_START.match(line)))
+        if html and (is_rule(line) or HTML_TABLE.search(line)):
+            return None
+        certain = certain and not (mark and (mark[1] or html))
         if fence or mark:
             hidden.append(line)
             lines.append("")
@@ -1345,7 +1361,8 @@ def outside_fences(text: str) -> Optional[list]:
             fence = mark[2]
         elif mark and mark[2].startswith(fence) and not mark[3]:
             fence = ""
-    if (fence or not certain) and any(is_rule(line) for line in hidden):
+    if (fence or not certain) and (
+            HTML_TABLE.search(text) or any(is_rule(line) for line in hidden)):
         return None
     return lines
 
@@ -1357,7 +1374,7 @@ def read_results(body: str) -> Optional[list]:
     tables in quotes, lists, indented text or raw HTML are not clear.
     """
     lines = outside_fences(CHECKED_LINE.sub(r"\n\g<0>", body))  # that line ends a table
-    if lines is None or RAW_HTML.search("\n".join(lines)):
+    if lines is None or RAW_HTML.search("\n".join(lines)) or has_html_table(lines):
         return None
     results = []
     place = 0

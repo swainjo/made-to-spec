@@ -215,6 +215,13 @@ READABLE = {
     "another table": "| Setting | Value |\n|---|---|\n| a | not met |\n\n" + table("met"),
     "code blocks with other content": (
         "```\n| a | b |\n```\n\n- Output:\n\n  ```\n  done\n  ```\n\n" + table("met")),
+    "output folded away": (
+        "<details>\n<summary>Output</summary>\n\n```\n<div>\n```\n\n</details>\n\n" + table("met")),
+    "the table folded away": (
+        "<details>\n<summary>Results</summary>\n\n" + table("met") + "\n</details>"),
+    "HTML in code": HEAD + "| The page has a `<table>` | met | `<td>x</td>` |",
+    "a link from Linear": (
+        '<issue id="1" label="A-2" href="https://linear.app/x" />\n\n' + table("met")),
     "an example in a long code block": (
         "````\n```\n" + table("not met") + "```\n````\n\n" + table("met")),
     "an example in a code block": "```\n" + table("not met") + "```\n\n" + table("met"),
@@ -261,7 +268,28 @@ def test_unreadable_tables(one, name):
         items=1, checks=1, unreadable=1)
 
 
+HTML_TABLE = ("<table>\n<tr><th>Criterion</th><th>Result</th></tr>\n"
+              "<tr><td>a</td><td>not met</td></tr>\n</table>")
 LOST = {
+    "an HTML table": HTML_TABLE,
+    "an HTML table on one line": "See: " + HTML_TABLE.replace("\n", ""),
+    "an HTML table in capitals": HTML_TABLE.upper(),
+    "an HTML table in a list": "- " + HTML_TABLE.replace("\n", "\n  "),
+    "an HTML table after escaped backticks": "\\`" + HTML_TABLE.replace("\n", "") + "\\`",
+    "an HTML table between code on two lines": "`a\n` " + HTML_TABLE.replace("\n", "") + " `b`",
+    "an HTML table in backticks right under HTML": (
+        "<div>\n`" + HTML_TABLE.replace("\n", "") + "`"),
+    "an HTML table in backticks under HTML after a code block in a list": (
+        "- ```\n\n<div>\n`" + HTML_TABLE.replace("\n", "") + "`"),
+    "an HTML table in backticks after a code block in a quote": (
+        "> ```\n<div>\n```\n`" + HTML_TABLE.replace("\n", "") + "`"),
+    "after backticks right under details": "<details>\n```\n\n" + table("not met") + "\n```\n</details>",
+    "after backticks under a summary": (
+        "<details><summary>Output</summary>\n```\nx\n\n" + table("not met") + "\n```\n</details>"),
+    "after backticks right under a closing tag": "</div>\n```\n\n" + table("not met") + "\n```",
+    "after backticks under an unknown tag": "<my-box>\n```\n\n" + table("not met") + "\n```",
+    "after backticks in a processing instruction": (
+        "<?x\n```\n?>\n\n" + table("not met") + "\n```\nx\n```\n```"),
     "in a block quote": "> " + table("not met").rstrip("\n").replace("\n", "\n> "),
     "in a block quote with no outer bars": "> A | Result\n> ---|---\n> a | not met",
     "in a list": "- " + table("not met").rstrip("\n").replace("\n", "\n  "),
