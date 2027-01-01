@@ -1,0 +1,258 @@
+"""mts.py stats: counting what mts-close recorded."""
+
+import json
+import re
+
+import pytest
+
+NONE = {"items_checked": 0, "first_check_passed": 0, "checks": 0,
+        "rows": {"met": 0, "not_met": 0, "not_verifiable": 0}, "unreadable": 0}
+HEAD = "| Criterion | Result | Evidence |\n|---|---|---|\n"
+
+
+def table(*results):
+    return HEAD + "".join(f"| It works | {result} | `run` |\n" for result in results)
+
+
+def check(*results):
+    return f"Outcome.\n\n{table(*results)}\nmts-checked: abc123"
+
+
+def counts(items=0, passed=0, checks=0, met=0, not_met=0, not_verifiable=0, unreadable=0):
+    return {"items_checked": items, "first_check_passed": passed, "checks": checks,
+            "rows": {"met": met, "not_met": not_met, "not_verifiable": not_verifiable},
+            "unreadable": unreadable}
+
+
+def record(tracker, item, *bodies):
+    for body in bodies:
+        tracker.ok("comment", item["id"], "--body-file", tracker.body(body), "--execute")
+
+
+# --- every tracker ---------------------------------------------------------
+
+def test_no_checks_is_all_zero(tracker):
+    assert tracker.ok("stats") == NONE
+    record(tracker, tracker.create(), "A note.", table("met"))  # a table, but no mts-checked line
+    assert tracker.ok("stats") == NONE
+
+
+def test_stats_counts_first_and_newest_checks(tracker):
+    first, second, third, _ = (tracker.create(name) for name in "ABCD")
+    record(tracker, first, check("met", "not met"), "Fixed it.", "More.", check("met", "met"))
+    record(tracker, second, check("met", "not verifiable"))
+    record(tracker, third, "No table.\n\nmts-checked: abc123", check("met"))
+    assert tracker.ok("stats") == counts(
+        items=3, passed=1, checks=5, met=4, not_verifiable=1, unreadable=1)
+
+
+def test_stats_reads_items_in_every_state(tracker):
+    states = ("backlog", "in-progress", "in-review", "blocked", "cancelled")
+    for state in states:
+        item = tracker.create(state)
+        record(tracker, item, check("met"))
+        tracker.ok("move", item["id"], "--state", state, "--execute")
+    item = tracker.create("done")
+    record(tracker, item, check("met"))
+    tracker.ok("move", item["id"], "--state", "done", "--no-pr", "a test", "--execute")
+    assert tracker.ok("stats") == counts(items=6, passed=6, checks=6, met=6)
+
+
+def test_stats_changes_nothing(tracker):
+    record(tracker, tracker.create(), check("met"))
+    before = tracker.fingerprint()
+    tracker.ok("stats")
+    assert tracker.fingerprint() == before
+
+
+@pytest.mark.parametrize("args", [("stats", "1"), ("stats", "--execute"), ("stats", "--items")])
+def test_bad_usage_exits_2(tracker, args):
+    result = tracker.run(*args)
+    assert (result.code, result.out) == (2, "")
+
+
+# --- one tracker -----------------------------------------------------------
+
+def test_strangers_are_not_counted(github):
+    github.create()
+    github.fake.comment(1, check("met"), "NONE")
+    assert github.ok("stats") == NONE
+
+
+def test_comments_from_outside_linear_are_not_counted(linear):
+    item = linear.create()
+    linear.fake.comment(item["id"], check("met"), external=True)
+    assert linear.ok("stats") == NONE
+
+
+def test_linear_leaves_out_deleted_issues_and_other_teams(linear):
+    record(linear, linear.create(), check("met"))
+    linear.fake.get("ABC-1")["trashed"] = True
+    other = linear.fake.add("T2")
+    linear.fake.comment(other["identifier"], check("met"))
+    assert linear.ok("stats") == NONE
+
+
+def test_an_unreachable_tracker_exits_1(github):
+    github.fake.fail["Issues"] = {"errors": [{"message": "Something went wrong"}]}
+    result = github.run("stats")
+    assert (result.code, result.out) == (1, "")
+    assert "Something went wrong" in result.err
+
+
+def test_linear_without_a_key_exits_1(linear, monkeypatch):
+    monkeypatch.delenv("LINEAR_API_KEY")
+    result = linear.run("stats")
+    assert (result.code, result.out) == (1, "")
+
+
+# --- from a file -----------------------------------------------------------
+
+def comment(body, created="2026-01-01T00:00:00Z", trusted=True):
+    return {"created": created, "trusted": trusted, "body": body}
+
+
+@pytest.fixture
+def from_file(files):
+    """Runs stats --items on a list of items, in a project with no config."""
+    (files.root / ".made-to-spec.yml").unlink()
+
+    def run(content):
+        text = content if isinstance(content, str) else json.dumps(content)
+        path = files.root.parent / "items.json"
+        path.write_text(text, encoding="utf-8")
+        return files.run("stats", "--items", path)
+
+    return run
+
+
+@pytest.fixture
+def one(from_file):
+    """The counts for one item with one comment."""
+    def run(body):
+        result = from_file([{"id": "A-1", "comments": [comment(body)]}])
+        assert result.code == 0, result.err
+        return result.json
+    return run
+
+
+def test_items_file_gives_the_same_counts(tracker):
+    first, second = tracker.create("A"), tracker.create("B")
+    record(tracker, first, check("not met"), check("met"))
+    record(tracker, second, "Text only.\n\nmts-checked: abc")
+    shown = [tracker.ok("show", item["id"], "--comments") for item in (first, second)]
+    path = tracker.body(json.dumps(shown))
+    assert tracker.ok("stats", "--items", path) == tracker.ok("stats") == counts(
+        items=2, checks=3, met=1, unreadable=1)
+
+
+def test_empty_items_file(from_file):
+    assert from_file([]).json == NONE
+
+
+def test_comments_are_put_in_order_of_time(from_file):
+    result = from_file([{"comments": [
+        comment(check("met"), "2026-01-02T00:00:00.500Z"),
+        comment(check("not verifiable"), "2026-01-02T00:30:00+01:00"),  # 1 January, 23:30 UTC
+        comment(check("not met"), "2026-01-01T00:00:00Z")]}])
+    assert result.json == counts(items=1, checks=3, met=1)
+
+
+def test_an_unreadable_newest_check_adds_no_rows(from_file):
+    result = from_file([{"comments": [
+        comment(check("met"), "2026-01-01T00:00:00Z"),
+        comment(check("maybe"), "2026-01-02T00:00:00Z")]}])
+    assert result.json == counts(items=1, passed=1, checks=2, unreadable=1)
+
+
+def test_untrusted_comments_in_a_file_are_left_out(from_file):
+    assert from_file([{"comments": [comment(check("met"), trusted=False)]}]).json == NONE
+
+
+@pytest.mark.parametrize("content", [
+    "", "not json", "{}", '"text"', "[1]", '[{"id": "A-1"}]', '[{"comments": null}]',
+    '[{"comments": ["text"]}]',
+    json.dumps([{"comments": [{"created": "2026-01-01T00:00:00Z", "body": "x"}]}]),
+    json.dumps([{"comments": [{"created": "2026-01-01T00:00:00Z", "trusted": True}]}]),
+    json.dumps([{"comments": [{"trusted": True, "body": "x"}]}]),
+    json.dumps([{"comments": [comment("x", created="yesterday")]}]),
+    json.dumps([{"comments": [comment("x", trusted="false")]}]),
+    json.dumps([{"comments": [comment(check("met"))]}, {"id": "A-2"}])])
+def test_a_bad_items_file_is_refused(from_file, content):
+    result = from_file(content)
+    assert (result.code, result.out) == (1, "")
+    assert re.match(r"error: .*items\.json", result.err)
+
+
+def test_a_missing_items_file_is_refused(files):
+    result = files.run("stats", "--items", "none.json")
+    assert (result.code, result.out) == (1, "")
+
+
+# --- reading a check comment -----------------------------------------------
+
+@pytest.mark.parametrize("cell, key", [
+    ("met", "met"), ("Met", "met"), ("**met**", "met"), ("`met`", "met"), ("__MET__", "met"),
+    ("met, after a fix", "met"), ("**Met.** See below", "met"), ("**not met**", "not_met"),
+    ("Not met: it fails", "not_met"), ("not verifiable", "not_verifiable"),
+    ('`Not verifiable` ("fine by me")', "not_verifiable")])
+def test_result_cells(one, cell, key):
+    assert one(check(cell))["rows"] == {**NONE["rows"], key: 1}
+
+
+@pytest.mark.parametrize("cell", ["", "metric", "yes", "unmet", "not", "not yet met", "partly met",
+                                  "not metered", "✅"])
+def test_a_result_that_is_not_one_of_the_three_is_unreadable(one, cell):
+    assert one(check("met", cell)) == counts(items=1, checks=1, unreadable=1)
+
+
+READABLE = {
+    "escaped bars": HEAD + "| a \\| not met | met | `x \\| y` |",
+    "as Linear stores it": "| Criterion | Result | Evidence |\n| -- | -- | -- |\n| a | met | b |",
+    "no outer bars": "Criterion | Result\n:--|:-:\na | met",
+    "columns in another order": "| **Result** | Criterion |\n|---|---|\n| met | not met |",
+    "Windows line ends": (HEAD + "| a | met | b |").replace("\n", "\r\n"),
+    "another table": "| Setting | Value |\n|---|---|\n| a | not met |\n\n" + table("met"),
+    "an example in a code block": "```\n" + table("not met") + "```\n\n" + table("met"),
+}
+
+
+@pytest.mark.parametrize("name", READABLE)
+def test_readable_tables(one, name):
+    end = "\r\n" if "\r" in READABLE[name] else "\n"
+    body = f"{READABLE[name]}{end}{end}mts-checked: abc"
+    assert one(body) == counts(items=1, passed=1, checks=1, met=1)
+
+
+def test_all_tables_with_a_result_column_count(one):
+    assert one(f"{table('met')}\n{table('not met')}\nmts-checked: abc") == counts(
+        items=1, checks=1, met=1, not_met=1)
+
+
+def test_the_line_may_follow_the_table_directly(one):
+    assert one(table("met") + "mts-checked: abc") == counts(items=1, passed=1, checks=1, met=1)
+
+
+UNREADABLE = {
+    "no table": "All good.",
+    "no rows": HEAD,
+    "no Result column": "| Criterion | Outcome |\n|---|---|\n| a | met |",
+    "one of two tables has no rows": f"{table('met')}\n{HEAD}",
+    "a row with no Result cell": HEAD + "| a |\n| b | met | c |",
+    "a line break in a cell": HEAD + "| a | met | one\ntwo |\n| b | not met | c |",
+    # The blank line ends the table, so the last row would be lost.
+    "a blank line in a cell": HEAD + "| a | met | one\n\ntwo |\n| b | not met | c |",
+    "a second table after a line that starts with code": (
+        f"{table('met')}\n```x``` is the command\n\n{table('maybe')}"),
+    "only a table in a code block": "```\n" + table("met") + "```",
+}
+
+
+@pytest.mark.parametrize("name", UNREADABLE)
+def test_unreadable_tables(one, name):
+    assert one(f"{UNREADABLE[name]}\n\nmts-checked: abc") == counts(
+        items=1, checks=1, unreadable=1)
+
+
+def test_text_about_the_line_is_not_a_check(one):
+    assert one(f"{table('met')}\nEnd it with `mts-checked: SHA`.") == NONE

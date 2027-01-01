@@ -84,6 +84,7 @@ Copy each criterion and limit word for word into a table, without its `Check:` l
 |---|---|---|
 | the text from the item | met, not met or not verifiable | the check, quoted, and what you saw. Without a check: what you ran or read, and what you saw |
 
+- Begin each Result cell with exactly `met`, `not met` or `not verifiable`. Other text may follow. `mts.py stats` counts these.
 - Write a `|` inside a cell as `\|`, or it breaks the table.
 - **Met** needs evidence you saw in this run. What the executor said, a PR description or a ticked box is not evidence.
 - **Not verifiable** means that you can't check it here, for example because it needs a device or a person's opinion. Say why. If you could check it but it is slow or awkward, check it.
@@ -91,7 +92,7 @@ Copy each criterion and limit word for word into a table, without its `Check:` l
 - Look for work that the non-goals rule out. Give any its own row, as **not met**.
 - Leave secrets and personal details out of the evidence. The item may be public.
 
-If anything is **not met**: record the table, leave the state alone, tell the user what is missing, and stop. Do not fix it as part of this skill. Recording is `mts.py comment ID --body-file FILE --execute`, as in step 5. If the spec is what's wrong, the user can change it through `mts-spec`.
+If anything is **not met**: record the table, leave the state alone, tell the user what is missing, and stop. Do not fix it as part of this skill. Recording is `mts.py comment ID --body-file FILE --execute`, as in step 5. That comment also ends with the `mts-checked:` line. If the spec is what's wrong, the user can change it through `mts-spec`.
 
 If anything is **not verifiable**, ask the user to accept each one. Under both policies, the item cannot be `done` without that. Record their answer in the table, in their own words. Without it, go no further than `in-review`. Steps the user did under `verify: manual` are accepted already.
 

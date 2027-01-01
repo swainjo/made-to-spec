@@ -83,6 +83,22 @@ Ask your agent in plain words, or name the skill:
 
 Nothing reaches `done` just because an agent says so. With the `explicit` policy, you say it is done. With `on-merge`, merging the PR does.
 
+### How often work passes
+
+`scripts/mts.py stats` counts the checks that `mts-close` recorded, and changes nothing. Ask your agent to "run mts.py stats from made-to-spec", which also works for Linear without an API key. It prints:
+
+| Count | What it means |
+|---|---|
+| `items_checked` | Items that were checked at least once. |
+| `first_check_passed` | Items whose first check had no "not met" row. Rows that were "not verifiable" don't stop an item from counting here. |
+| `checks` | All recorded checks, including repeats. |
+| `rows` | The results in each item's newest check: `met`, `not_met` and `not_verifiable`. |
+| `unreadable` | Checks whose table of results is missing or unclear. They count in `items_checked` and `checks`, but never as passed, and add nothing to `rows`. |
+
+Only comments with an `mts-checked:` line count. Before version 0.1.5, a failed check could be recorded without that line. So `first_check_passed` can be too high for items checked before then.
+
+To count from a file instead of the tracker, use `--items FILE`. The file holds a JSON list of items, each as `mts.py show ID --comments` prints it.
+
 ## Development
 
 The tracker script is `scripts/mts.py`. It uses only Python's standard library. To run the tests:
