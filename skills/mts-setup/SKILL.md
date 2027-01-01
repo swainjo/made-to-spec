@@ -1,6 +1,6 @@
 ---
 name: mts-setup
-description: Use when a project needs to be set up for Made-to-spec, when an mts skill or mts.py says there is no .made-to-spec.yml, or when the user wants to change the tracker, done policy, interview tool, cold-read tool or verify skill, or add product, architecture or quality documents.
+description: Use when a project needs to be set up for Made-to-spec, when an mts skill or mts.py says there is no .made-to-spec.yml, or when the user wants to change the tracker, done policy, interview tool, cold-read tool or verify skill, or add product, feature, architecture or quality documents.
 ---
 
 # Set up Made-to-spec
@@ -82,6 +82,7 @@ These give later specs something to check against. None is required. Offer them 
 | File | What it says |
 |---|---|
 | `docs/product.md` | who it is for, what it does, what it will not do |
+| `docs/features.md` | the main features as a user sees them, and how to reach each one |
 | `ARCHITECTURE.md` | the main parts, how they connect, where things live |
 | `docs/adr/` | one short file per decision: the choice, the reason, the date |
 | `CONTRIBUTING.md` | how to set up, test, and submit a change |
@@ -105,6 +106,14 @@ In `docs/quality.md`, write each limit with a number or a yes-or-no condition, a
 - Never make up a measure, a number or a condition.
 
 If the project already has `docs/quality.md`, or a document that does its job, never change it. Read it and tell the user which of its limits have no measure, and which have no number or condition. `Measure: not measured` counts as no measure. Do this even if the user wants none of the documents.
+
+In `docs/features.md`, write one entry for each main feature, as a user sees it. Leave out the small ones, so that it stays about a page:
+
+```markdown
+- **The name that users see**
+  - Reach it: how a user gets there.
+  - Works when: what to look at to know that it works.
+```
 
 ## 6. Finish
 
