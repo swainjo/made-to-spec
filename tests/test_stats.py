@@ -325,5 +325,33 @@ def test_a_second_table_is_never_lost(one, name, order):
     assert result["unreadable"] == 1 or result["rows"]["not_met"] == 1
 
 
+# Python counts all of these as white space. Markdown does not.
+ODD_SPACES = ["\u00a0", "\u2003", "\u3000", "\x85", "\u2028", "\x1c", "\v", "\f"]
+
+
+@pytest.mark.parametrize("space", ODD_SPACES, ids=ascii)
+@pytest.mark.parametrize("text", [
+    "| A | B |\n|---|---|\n| a | b |\n{}\n" + table("not met"),  # not a blank line
+    "<div>\n{}\n```\n\n" + table("not met") + "\n```",
+    "| A | Result{} |\n|---|---|\n| a | not met |",
+    "A | Result\n---|---{}\na | not met",
+    "{}" + table("not met"),
+    "```\n```{}\n```\n\n" + table("not met")])
+def test_odd_spaces_never_hide_a_row(one, space, text):
+    result = one(f"{table('met')}\n{text.format(space)}\n\nmts-checked: abc")
+    assert result["first_check_passed"] == 0
+    assert result["unreadable"] == 1 or result["rows"]["not_met"] == 1
+
+
+def test_a_no_break_space_in_a_cell_can_be_read(one):
+    body = HEAD + "| 5\u00a0MB | \u00a0met\u00a0 | a\u00a0b |\n\nmts-checked: abc"
+    assert one(body) == counts(items=1, passed=1, checks=1, met=1)
+
+
+def test_lone_carriage_returns_end_a_line(one):
+    assert one(check("met", "not met").replace("\n", "\r")) == counts(
+        items=1, checks=1, met=1, not_met=1)
+
+
 def test_text_about_the_line_is_not_a_check(one):
     assert one(f"{table('met')}\nEnd it with `mts-checked: SHA`.") == NONE

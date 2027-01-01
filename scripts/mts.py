@@ -1317,15 +1317,20 @@ TABLE_RULE = re.compile(r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|
 RESULT = re.compile(r"[*_`\s]*(met|not\s+met|not\s+verifiable)(?![^\W_])", re.I)
 
 
+def is_blank(line: str) -> bool:
+    """Blank as Markdown sees it. To Python, a no-break space is blank too."""
+    return not line.strip(" \t")
+
+
 def cells(line: str) -> list:
     """The cells of one table row. A bar written as \\| is part of a cell."""
-    line = re.sub(r"(?<!\\)\|$", "", line.strip())
+    line = re.sub(r"(?<!\\)\|$", "", line.strip(" \t"))
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line[line.startswith("|"):])]
 
 
 def is_rule(line: str) -> bool:
     """Whether this could be the line under a table's header, also in a quote."""
-    line = line.lstrip(" \t>")
+    line = re.sub(r"\s", " ", line).lstrip(" >")
     return bool(TABLE_RULE.fullmatch(line)) and ("|" in line or ":" in line)
 
 
@@ -1348,7 +1353,7 @@ def outside_fences(text: str) -> Optional[list]:
     fence, certain, html = "", True, False
     for line in text.split("\n"):
         mark = FENCE.fullmatch(line)
-        html = bool(line.strip()) and (html or not fence and bool(HTML_START.match(line)))
+        html = not is_blank(line) and (html or not fence and bool(HTML_START.match(line)))
         if html and (is_rule(line) or HTML_TABLE.search(line)):
             return None
         certain = certain and not (mark and (mark[1] or html))
@@ -1390,12 +1395,12 @@ def read_results(body: str) -> Optional[list]:
             continue
         start = place + 2
         place = start
-        while place < len(lines) and lines[place].strip():
+        while place < len(lines) and not is_blank(lines[place]):
             place += 1
         if any(APART.match(each) for each in lines[start - 2:place]) or any(
                 is_rule(each) for each in lines[start:place]):
             return None  # another block or table starts before this one ends
-        names = [cell.strip("*_` ").lower() for cell in head]
+        names = [re.sub(r"^[\W_]+|[\W_]+$", "", cell).lower() for cell in head]
         if "result" not in names:
             continue
         column = names.index("result")
@@ -1423,6 +1428,8 @@ def count_checks(items: list) -> dict:
     total = {"items_checked": 0, "first_check_passed": 0, "checks": 0, "rows": rows,
              "unreadable": 0}
     for comments in items:
+        # A carriage return ends a line in Markdown, also without a line feed.
+        comments = [{**each, "body": re.sub(r"\r\n?", "\n", each["body"])} for each in comments]
         checks = sorted((each for each in comments
                          if each["trusted"] and CHECKED_LINE.search(each["body"])),
                         key=lambda each: moment(each["created"]))
