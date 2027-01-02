@@ -33,8 +33,8 @@ def setup():
 
 def test_setup_offers_the_documents_one_at_a_time(setup):
     for name in ("docs/product.md", "ARCHITECTURE.md", "docs/adr/", "CONTRIBUTING.md",
-                 "docs/quality.md"):
-        assert f"`{name}`" in setup
+                 "docs/quality.md", "docs/features.md"):
+        assert f"| `{name}` |" in setup
     assert "one at a time" in setup
     assert "Never overwrite" in setup
     # Look for existing ones before offering, not after.
@@ -95,6 +95,16 @@ def test_setup_shows_the_form_of_a_limit():
     text = (ROOT / "skills/mts-setup/SKILL.md").read_text(encoding="utf-8")
     form = re.search(r"```markdown\n(.*?)```", text, re.S).group(1)
     assert re.fullmatch(r"- [^\n]+\n  - Measure: [^\n]+\n", form)
+
+
+def test_setup_writes_an_entry_for_each_main_feature(setup):
+    offers = part(setup, "## 5.", "## 6.")
+    assert ("In `docs/features.md`, write one entry for each main feature, as a user sees it. "
+            "Leave out the small ones, so that it stays about a page:") in offers
+    assert ("- **The name that users see** - Reach it: how a user gets there. - Works when: what "
+            "to look at to know that it works.") in offers
+    # The rules for every document come first, so they hold for this one too.
+    assert offers.index("about a page at most") < offers.index("In `docs/features.md`")
 
 
 def test_setup_reports_on_existing_limits_and_leaves_them(setup):
@@ -158,7 +168,8 @@ def test_spec_falls_back_when_a_tool_is_missing(spec):
 
 def test_spec_accepts_an_earlier_check_only_for_the_same_criteria(spec):
     assert ("only if the text it read already had these acceptance criteria and limits, with the "
-            "same checks, and these non-goals.") in part(spec, "## 4.", "## 5.")
+            "same checks, these non-goals, and the same `## States` section, if either has one."
+            ) in part(spec, "## 4.", "## 5.")
 
 
 @pytest.mark.parametrize("skill", ["mts-setup", "mts-spec"])
@@ -270,8 +281,8 @@ def test_spec_shows_no_draft_with_a_criterion_or_limit_that_has_no_check(spec):
 
 
 def test_spec_reads_again_when_a_check_changed(spec):
-    assert ("If the fixes added, removed or changed an acceptance criterion, a limit or a "
-            "non-goal, do the cold-read again, at most two rounds in all. A `Check:` line counts "
+    assert ("If the fixes added, removed or changed an acceptance criterion, a limit, a non-goal "
+            "or the `## States` section, do the cold-read again, at most two rounds in all. A `Check:` line counts "
             "as part of its criterion or limit, so a changed check means another cold-read."
             ) in part(
                 spec, "## 4.", "## 5.")
@@ -282,6 +293,61 @@ def test_spec_offers_checks_for_unchanged_criteria_and_limits(spec):
     assert ("When you change an existing item, offer to add checks to the criteria and limits you "
             "leave unchanged that have none. If the user says no, go on without them: an item can "
             "have checks on only some of its criteria and limits.") in part(spec, "## 3.", "## 4.")
+
+
+@pytest.mark.parametrize("rule", [
+    "`docs/product.md`, `docs/features.md`, `ARCHITECTURE.md`,",
+    "If there is a feature map, such as `docs/features.md`, use its names for features in the "
+    "spec.",
+    "If the request names something that is not in the map, ask whether an existing feature is "
+    "meant or the feature is new. Ask this before step 2, even if you then skip that step.",
+    "The map lists only the main features, so \"not in the map\" does not mean new."])
+def test_spec_uses_the_names_in_the_feature_map(spec, rule):
+    assert rule in part(spec, "## 1.", "## 2.")
+
+
+@pytest.mark.parametrize("rule", [
+    "If the work changes what a user can do next from some state, such as a screen, a flow or "
+    "the life of a record, offer a `## States` section: a small diagram of the states and the "
+    "moves between them. Add it only after a yes, between Goal and Acceptance criteria.",
+    "If the draft has no such section, the rules below don't apply.",
+    "It is part of the draft, so the cold-read reads it and the user approves it.",
+    "Write it as a Mermaid `stateDiagram-v2` block. Name states and moves as a user sees them, "
+    "with no names from the code.",
+    "A move is an arrow with a label. An arrow from or to `[*]` without a label only marks a "
+    "start or an end, and needs no criterion. Give every other arrow a label.",
+    "List the moves that this item does not change in one line under the diagram that starts "
+    "with `Unchanged:`.",
+    "Each move that this item adds or changes must be covered by an acceptance criterion. Before "
+    "the cold-read, and again before you ask for approval in step 5, name each move that no "
+    "criterion covers. For each one, the user adds a criterion, takes the move out, or says that "
+    "this item does not change it."])
+def test_spec_offers_a_states_diagram(spec, rule):
+    assert rule in part(spec, "## 3.", "## 4.")
+
+
+def test_spec_shows_no_draft_with_a_move_that_is_not_covered(spec):
+    approve = part(spec, "## 5.")
+    rule = ("Do not show it while a move that this item adds or changes is not covered by a criterion "
+            "either.")
+    assert approve.index(rule) < approve.index("Ask for approval.")
+
+
+def test_spec_states_example_follows_its_own_rules():
+    text = (ROOT / "skills/mts-spec/SKILL.md").read_text(encoding="utf-8")
+    example = re.search(r"````markdown\n(## States\n.*?)````", text, re.S).group(1)
+    diagram, below = re.fullmatch(
+        r"## States\n\n```mermaid\nstateDiagram-v2\n(.*?)```\n\n(.*)\n", example, re.S).groups()
+    moves = []
+    for line in diagram.splitlines():
+        start, end, label = re.fullmatch(r" +(\S+) --> ([^\s:]+)(?:: (.+))?", line).groups()
+        assert label or "[*]" in (start, end), line
+        if label:
+            moves.append(f"{start} to {end} ({label})")
+    assert below.startswith("Unchanged: ") and "\n" not in below
+    unchanged = below[len("Unchanged: "):].split(", ")
+    # Some moves are unchanged and some are not, so that the example shows both.
+    assert set(unchanged) < set(moves)
 
 
 # --- mts-start -------------------------------------------------------------
@@ -482,6 +548,21 @@ def test_close_starts_mts_spec_after_its_own_steps(close):
     assert "When one run of it stops, go on with the next." in finish
     assert ("If a run ends with no new item, say so, and that the request is still in the comment "
             "for the user to give to `mts-spec` later.") in finish
+
+
+def test_close_adds_no_rows_for_the_diagram(close):
+    assert ("Add no rows for a `## States` section. Its moves are judged through the criteria that "
+            "cover them.") in part(close, "## 3.", "## 4.")
+
+
+@pytest.mark.parametrize("rule", [
+    "If the change made a context file wrong, such as `ARCHITECTURE.md`, `docs/product.md` or "
+    "`docs/features.md`, show the edit you propose. Make it only if the user agrees,",
+    "For `docs/features.md`, a feature that the change added, renamed or removed is a reason to "
+    "propose an edit. Propose a new entry only for a main feature, and don't create the file if "
+    "the project has none."])
+def test_close_keeps_the_feature_map_right(close, rule):
+    assert rule in part(close, "## 7.")
 
 
 def test_close_ignores_later_commits_to_track_files(close):

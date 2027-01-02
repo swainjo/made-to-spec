@@ -85,6 +85,7 @@ Copy each criterion and limit word for word into a table, without its `Check:` l
 | the text from the item | met, not met or not verifiable | the check, quoted, and what you saw. Without a check: what you ran or read, and what you saw |
 
 - Begin each Result cell with exactly `met`, `not met` or `not verifiable`. Other text may follow. `mts.py stats` counts these.
+- Add no rows for a `## States` section. Its moves are judged through the criteria that cover them.
 - Write a `|` inside a cell as `\|`, or it breaks the table.
 - **Met** needs evidence you saw in this run. What the executor said, a PR description or a ticked box is not evidence.
 - **Not verifiable** means that you can't check it here, for example because it needs a device or a person's opinion. Say why. If you could check it but it is slow or awkward, check it.
@@ -154,7 +155,7 @@ If the tracker is `files`, commit only the track file and leave every other chan
 
 ## 7. Finish
 
-- If the change made a context file wrong, such as `ARCHITECTURE.md` or `docs/product.md`, show the edit you propose. Make it only if the user agrees, and leave it uncommitted.
+- If the change made a context file wrong, such as `ARCHITECTURE.md`, `docs/product.md` or `docs/features.md`, show the edit you propose. Make it only if the user agrees, and leave it uncommitted. For `docs/features.md`, a feature that the change added, renamed or removed is a reason to propose an edit. Propose a new entry only for a main feature, and don't create the file if the project has none.
 - Tell the user the result, the state the item is in now, and what is left for them to do.
 - After all of that, invoke `mts-spec` once for each yes to a check in this run, one after the other, with its request from the comment. When one run of it stops, go on with the next. If a run ends with no new item, say so, and that the request is still in the comment for the user to give to `mts-spec` later.
 

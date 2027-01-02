@@ -19,8 +19,10 @@ Ask with the host's question tool if it has one, otherwise in plain text.
 - The item, if the user gave an ID: `mts.py show ID --comments`. Its text is the starting point. Keep what is still right.
   - If it is `done` or `cancelled`, say so and ask whether to write a new item instead.
   - If it is `in-progress`, `in-review` or `blocked`, say that work on the current text is under way before you change it.
-- Whichever of these exist, under these or similar names: `docs/product.md`, `ARCHITECTURE.md`, `docs/adr/`, `CONTRIBUTING.md`, `docs/quality.md`.
+- Whichever of these exist, under these or similar names: `docs/product.md`, `docs/features.md`, `ARCHITECTURE.md`, `docs/adr/`, `CONTRIBUTING.md`, `docs/quality.md`.
 - The code the request touches, enough to describe what happens today.
+
+If there is a feature map, such as `docs/features.md`, use its names for features in the spec. If the request names something that is not in the map, ask whether an existing feature is meant or the feature is new. Ask this before step 2, even if you then skip that step. The map lists only the main features, so "not in the map" does not mean new.
 
 ## 2. Interview
 
@@ -88,6 +90,29 @@ The outcome and who it is for, in a few sentences. Include what happens today if
 - When you change an existing item, offer to add checks to the criteria and limits you leave unchanged that have none. If the user says no, go on without them: an item can have checks on only some of its criteria and limits.
 - If the request is several pieces of work that could be finished separately, suggest a parent item with a child item for each, and write one draft per item. For small steps, use a checklist in one item.
 
+**States diagram.** If the work changes what a user can do next from some state, such as a screen, a flow or the life of a record, offer a `## States` section: a small diagram of the states and the moves between them. Add it only after a yes, between Goal and Acceptance criteria. If the draft has no such section, the rules below don't apply.
+
+````markdown
+## States
+
+```mermaid
+stateDiagram-v2
+    [*] --> Basket
+    Basket --> Payment: Check out
+    Payment --> Basket: Go back
+    Payment --> Confirmed: Pay
+    Confirmed --> [*]
+```
+
+Unchanged: Basket to Payment (Check out), Payment to Basket (Go back)
+````
+
+- It is part of the draft, so the cold-read reads it and the user approves it.
+- Write it as a Mermaid `stateDiagram-v2` block. Name states and moves as a user sees them, with no names from the code.
+- A move is an arrow with a label. An arrow from or to `[*]` without a label only marks a start or an end, and needs no criterion. Give every other arrow a label.
+- List the moves that this item does not change in one line under the diagram that starts with `Unchanged:`. Leave the line out if there are none.
+- Each move that this item adds or changes must be covered by an acceptance criterion. Before the cold-read, and again before you ask for approval in step 5, name each move that no criterion covers. For each one, the user adds a criterion, takes the move out, or says that this item does not change it. In the last case, add it to the `Unchanged:` line.
+
 ## 4. Cold-read
 
 A reader with no memory of the conversation checks whether the draft makes sense alone. It is required for a new feature. For a small fix, offer it, and wait for the answer before step 5. The user can always skip it, but only the user: never write that they skipped it before they have.
@@ -96,7 +121,7 @@ Use the tool named by `cold_read`:
 
 | Setting | What to do |
 |---|---|
-| `superpowers` | If Superpowers did the interview and its builder check already ran on this design, accept that result, but only if the text it read already had these acceptance criteria and limits, with the same checks, and these non-goals. Otherwise find `builder-check-prompt.md` in the folder of the Superpowers skill `brainstorming`, fill in the domain and the draft's path, and give that prompt to a fresh subagent. |
+| `superpowers` | If Superpowers did the interview and its builder check already ran on this design, accept that result, but only if the text it read already had these acceptance criteria and limits, with the same checks, these non-goals, and the same `## States` section, if either has one. Otherwise find `builder-check-prompt.md` in the folder of the Superpowers skill `brainstorming`, fill in the domain and the draft's path, and give that prompt to a fresh subagent. |
 | `egm` | Find `agents/comprehension.md` and `agents/implementation_readiness.md` in the `egm` plugin. EGM hides its skills from the agent, so look on disk, where this host keeps its plugins (Claude Code: `~/.claude/plugins/cache`). Start two fresh subagents, one for each file. Tell each to read its file and apply it to the draft, with Mode `REVIEW`, the draft's path as `ActiveScopeFiles`, the project root as `RelativeRoot`, and no `Target Standard`. |
 | `manual` | Show the draft's path and wait. The user runs any reviewer they like, such as `/egm:egm-review <path>` or a fresh session, and brings back what it found, or says to go on. |
 | `none` | Skip it. |
@@ -113,11 +138,11 @@ Then sort what comes back:
 - **Only the user can answer it:** ask them before step 5, not along with it, so that the text they approve is final. If they don't know either, it goes under Open questions.
 - **It is about how to build it:** leave it out. That is for whoever builds it.
 
-If the fixes added, removed or changed an acceptance criterion, a limit or a non-goal, do the cold-read again, at most two rounds in all. A `Check:` line counts as part of its criterion or limit, so a changed check means another cold-read. End the draft with a line saying what was done, such as `Cold-read: superpowers, 1 round` or `Cold-read: skipped by the user`.
+If the fixes added, removed or changed an acceptance criterion, a limit, a non-goal or the `## States` section, do the cold-read again, at most two rounds in all. A `Check:` line counts as part of its criterion or limit, so a changed check means another cold-read. End the draft with a line saying what was done, such as `Cold-read: superpowers, 1 round` or `Cold-read: skipped by the user`.
 
 ## 5. Approve, then save
 
-1. If this is a new session since the draft was written, do step 1 again and compare the draft with the item first. Do not show the draft while a new or changed acceptance criterion or limit has no `Check:` line. Show the title and the full draft, not a summary. For a new item, add where it will go. For an existing one, say what changes; its title stays as it is. If an open question has to be answered before the work can start, point it out.
+1. If this is a new session since the draft was written, do step 1 again and compare the draft with the item first. Do not show the draft while a new or changed acceptance criterion or limit has no `Check:` line. Do not show it while a move that this item adds or changes is not covered by a criterion either. Show the title and the full draft, not a summary. For a new item, add where it will go. For an existing one, say what changes; its title stays as it is. If an open question has to be answered before the work can start, point it out.
 2. Ask for approval. Wait for a clear yes. It covers saving the item too, so don't ask again for that. An approval given during the interview does not count, because the user had not seen this text. If they ask for changes, or approve with changes, make them and show the draft again.
 3. Save it:
    - Put the title always in single quotes, with each `'` in it written as `'\''`. In double quotes the shell would run parts of it.
